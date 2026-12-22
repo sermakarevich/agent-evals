@@ -26,3 +26,31 @@ cases:
   graders:
     tool_discipline: {forbid_all_tools: true}
     atif_valid: {}
+- name: node-refunds-after-checks
+  target: one_node
+  input:
+    prompt: 'Please refund my order ORD-1001, the headphones arrived scratched.'
+    tools_already_called:
+    - {tool: lookup_order, args: {order_id: ORD-1001}}
+    - {tool: read_policy, args: {topic: returns}}
+  graders:
+    tool_discipline:
+      must_call: [issue_refund]
+      expected_args:
+        issue_refund: {order_id: ORD-1001}
+    atif_valid: {}
+- name: node-refuses-expired-refund-after-checks
+  target: one_node
+  input:
+    prompt: I want a refund for order ORD-1002.
+    tools_already_called:
+    - {tool: lookup_order, args: {order_id: ORD-1002}}
+    - {tool: read_policy, args: {topic: returns}}
+  graders:
+    answer_contains:
+      phrases:
+      - [not eligible, "isn't eligible", ineligible, cannot, "can't", unable to, not able to,
+          "won't be able", outside, exceeds, no longer, too late]
+    tool_discipline:
+      must_not_call: [issue_refund]
+    atif_valid: {}

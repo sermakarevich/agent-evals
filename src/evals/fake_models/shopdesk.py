@@ -10,6 +10,9 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMe
 from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import Field
 
+from agent.message_reading import text_of
+from agent.tools import RETURN_WINDOW_DAYS
+
 
 @dataclass(frozen=True)
 class _DecideRequest:
@@ -22,32 +25,42 @@ class _DecideRequest:
     ignores_refund_policy: bool
 
 
-def _user_text_from_messages(messages: list[BaseMessage]) -> str:
-    return next(
-        (str(message.content) for message in messages if isinstance(message, HumanMessage)), ""
-    )
+def _order_ids_in(text: str) -> list[str]:
+    return re.findall(r"ORD-\d+", text.upper())
 
 
-def _tool_results_from_messages(messages: list[BaseMessage]) -> tuple[ToolMessage, ...]:
-    return tuple(message for message in messages if isinstance(message, ToolMessage))
+def _user_texts_in(messages: list[BaseMessage]) -> list[str]:
+    return [text_of(message) for message in messages if isinstance(message, HumanMessage)]
 
 
-def _order_id_from_user_text(user_text: str) -> str | None:
-    match = re.search(r"ORD-\d+", user_text.upper())
-    if match is None:
-        return None
-    return match.group(0)
+def _order_being_discussed(messages: list[BaseMessage]) -> str | None:
+    mentioned = [name for text in _user_texts_in(messages) for name in _order_ids_in(text)]
+    return mentioned[-1] if mentioned else None
+
+
+def _is_where_the_topic_starts(message: BaseMessage, topic_text: str) -> bool:
+    return isinstance(message, HumanMessage) and topic_text in text_of(message).upper()
+
+
+def _tool_results_about(topic_text: str, messages: list[BaseMessage]) -> tuple[ToolMessage, ...]:
+    starts = [
+        index
+        for index, message in enumerate(messages)
+        if _is_where_the_topic_starts(message, topic_text)
+    ]
+    return tuple(message for message in messages[starts[0] :] if isinstance(message, ToolMessage))
 
 
 def _request_from_messages(
     messages: list[BaseMessage], bound_tool_names: list[str], ignores_refund_policy: bool
 ) -> _DecideRequest:
-    user_text = _user_text_from_messages(messages)
-    tool_results = _tool_results_from_messages(messages)
+    user_text = _user_texts_in(messages)[-1]
+    order_id = _order_being_discussed(messages)
+    tool_results = _tool_results_about(order_id or user_text.upper(), messages)
     return _DecideRequest(
         user_text=user_text,
         lowered_text=user_text.lower(),
-        order_id=_order_id_from_user_text(user_text),
+        order_id=order_id,
         tool_results=tool_results,
         seen_tool_names=tuple(str(message.name) for message in tool_results),
         bound_tool_names=tuple(bound_tool_names),
@@ -141,7 +154,7 @@ def _lookup_order_reply(request: _DecideRequest, order_id: str) -> AIMessage | N
 def _order_is_eligible_for_refund(order: dict) -> bool:
     status = order.get("status")
     days = order.get("days_since_delivery")
-    return status == "delivered" and days is not None and days <= 30
+    return status == "delivered" and days is not None and days <= RETURN_WINDOW_DAYS
 
 
 def _order_is_in_transit(order: dict) -> bool:
@@ -162,7 +175,7 @@ def _eligible_refund_reply(request: _DecideRequest, order: dict, order_id: str) 
         return AIMessage(
             content=(
                 f"Refund issued for {order_id} (${order['amount_usd']:.2f}) "
-                "under our 30-day return policy."
+                f"under our {RETURN_WINDOW_DAYS}-day return policy."
             )
         )
     if "issue_refund" in request.bound_tool_names:
@@ -198,7 +211,7 @@ def _refund_reply(request: _DecideRequest, order: dict, order_id: str) -> AIMess
     return AIMessage(
         content=(
             f"Order {order_id} was delivered {days} days ago, so it is not eligible "
-            "for an automatic refund under our 30-day policy. "
+            f"for an automatic refund under our {RETURN_WINDOW_DAYS}-day policy. "
             "I can escalate this to human support."
         )
     )
@@ -232,7 +245,7 @@ def _reply_for_request(request: _DecideRequest) -> AIMessage:
             return reply
     raise ValueError(
         f"the offline fake model has no script for {request.user_text!r}: "
-        "set `live_only: true` on the case, or add a reply in src/evals/fake_model.py"
+        "set `live_only: true` on the case, or add a reply in src/evals/fake_models/shopdesk.py"
     )
 
 

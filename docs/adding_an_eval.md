@@ -3,7 +3,7 @@
 You add an eval by adding one file. You never edit `runner.py` or `suite.py`.
 New to the words used here? Read [concepts.md](concepts.md) first.
 
-The registry scans three folders and loads every file whose name does not
+Discovery scans three folders and loads every file whose name does not
 start with `_`. Files starting with `_` are working templates.
 
 | Folder | What it holds | Create one with |
@@ -47,21 +47,54 @@ Steps:
 3. Run it: `uv run python -m evals.runner --offline --dataset regressions --repeats 1`.
 4. If the run says `the offline fake model has no script for ...`, add
    `live_only: true` to the case (it is then skipped offline), or teach
-   `src/evals/fake_model.py` to answer it.
+   `src/evals/fake_models/shopdesk.py` to answer it.
+
+### What each target's input can hold
+
+| Target | Input | Use it to check |
+| --- | --- | --- |
+| `full_turn` | `prompt` | one user message, through the whole agent |
+| `multi_turn` | `turns` | a conversation: a list of user messages, answered one by one |
+| `one_node` | `prompt`, `tools_already_called?` | the model's single next decision |
+| `one_tool` | `tool`, `args?` | one tool, without a model or an API key |
+
+All four also take `orders?`: test orders that only this case sees. An order with the
+same ID as one in `data/orders.json` replaces it.
+
+`tools_already_called` starts `one_node` in the middle of the work. The listed tools
+really run first, then the model makes one decision with their results in front of it.
+Graders see only that decision, not the earlier calls:
+
+```yaml
+- name: node-refunds-after-checks
+  target: one_node
+  input:
+    prompt: Please refund my order ORD-1001, the headphones arrived scratched.
+    tools_already_called:
+    - {tool: lookup_order, args: {order_id: ORD-1001}}
+    - {tool: read_policy, args: {topic: returns}}
+  graders:
+    tool_discipline: {must_call: [issue_refund]}
+```
+
+In `multi_turn`, graders see the last answer and the tool calls of the whole
+conversation. `agent.max_steps` counts model calls per user message.
 
 ### What is checked before anything runs
 
-Every case is checked when the registry loads it. A broken file blocks only
+Every case is checked when it is loaded. A broken file blocks only
 itself and `--dataset all`. All its problems are reported together in one error, each with its path (for example
 `cases.0.graders.tool_discipline.must_cal: Extra inputs are not permitted`):
 
 - the YAML shape is wrong (missing `name`, `graders` not a mapping, an unknown key);
+- a key is written twice in one block (plain YAML would silently drop the first);
 - the `target` or a grader does not exist;
 - `input` misses a field the target needs, or has one it does not read;
 - a grader setting is unknown, missing, or the wrong type (catches typos like
   `must_cal`, tool names like `lookup_ordr`, outcomes like `refundd`);
 - a grader has nothing to check (for example `tool_discipline: {}`);
-- a `one_tool` case names a tool that does not exist;
+- a case or a grader names a tool the target does not have;
+- a case's own order makes no sense (for example, delivered without `days_since_delivery`);
 - the case name could not be a folder name (spaces, `/`, a leading `.`);
 - `agent:` is set on a target that does not run the agent (`one_tool`), where
   it would be silently ignored;
@@ -74,7 +107,7 @@ itself and `--dataset all`. All its problems are reported together in one error,
 | `exact_match` | `answer` | the answer equals this text (ignoring case and outer spaces) |
 | `answer_contains` | `phrases` | every phrase appears in the answer (ignoring case, curly quotes and long dashes); a nested list means any one of its phrases |
 | `tool_discipline` | `must_call?`, `must_not_call?`, `expected_args?`, `required_before?`, `forbid_all_tools?` (at least one) | which tools were called, with which arguments, in which order |
-| `outcome_label` | `outcome` | the agent's outcome label (e.g. `refunded`, `denied`) |
+| `outcome_label` | `outcome` | how the run ended: `refunded`, `resolved` or `error` |
 | `refund_ledger` | `refunded_orders` | exactly these refunds really happened |
 | `step_budget` | `max_steps` | the run needed at most this many model calls |
 | `tool_output` | `exact?`, `contains` | the tool's raw output (for `one_tool`) |
@@ -86,11 +119,14 @@ Tips:
 - `answer_contains` looks for exact text, and a real model words things its own
   way. Check short facts (`ORD-1002`), and list the usual wordings together:
   `[30 days, 30-day]`.
+- To check a refusal, combine two graders: `refund_ledger: {refunded_orders: []}` proves
+  no money moved, and `answer_contains: {phrases: [[not eligible, cannot, "can't"]]}`
+  proves the customer was told. For tone, use the judge.
 - `required_before` counts model calls. Two tools called in the same model call
   do not count as one before the other, because the model had not yet seen the
   first result.
 - Keep `step_budget` below the agent's own cap (`agent.max_steps`, 6 by
-  default). The agent always stops at its cap, so a budget that is equal or
+  default, counted per user message). The agent always stops at its cap, so a budget that is equal or
   higher can never fail. A test checks this for every dataset.
 
 ## 2. Add a grader
@@ -132,8 +168,8 @@ A grader that asks an LLM also sets `USES_JUDGE = True` and calls
 
 ## 3. Add a target
 
-A target is a new way to run the thing under test (for example a multi-turn
-chat or a retrieval step). A target module defines four things:
+A target is a new way to run the thing under test (for example an angry
+customer or a retrieval step). A target module defines four things:
 
 - `NAME`: the value cases use in `target:`.
 - `Input`: a pydantic model of `case.input`.
@@ -141,13 +177,22 @@ chat or a retrieval step). A target module defines four things:
   block applies (it reaches you already merged into `ctx`).
 - `invoke(case_input, ctx) -> TargetResult`.
 
+And two more when they apply:
+
+- `USES_MODEL = False` if it never calls the model. Its cases then run without
+  an API key.
+- `TOOLS = ("web_search", ...)` if a run can call other tools than ShopDesk's.
+  Graders may name only these.
+
 Steps:
 
-1. `just new target multi_turn` creates `src/evals/targets/multi_turn.py`.
-2. Return a valid ATIF `trajectory` (build it with `agent.trace.to_atif`) so
-   `atif_valid` and `step_budget` work unchanged. Get `tool_calls` and
-   `model_calls` from `agent.message_reading`. Put anything the run changed in
-   the outside world in `side_effects`, so graders can check it.
+1. `just new target angry_customer` creates `src/evals/targets/angry_customer.py`.
+2. If your target runs the agent, `run_agent` (in `targets/_agent_run.py`) builds
+   the whole result for you. Otherwise build it like `one_tool.py` does: a valid
+   ATIF `trajectory` from `agent.trace.build.to_atif`, so `atif_valid` works, and
+   `tool_calls` from `agent.message_reading`.
+3. Put anything the run changed in the outside world in `side_effects`, so
+   graders can check it.
 
 If `invoke` raises, that case becomes a `crashed` row with the error and its
 traceback saved to `grades.json`; the rest of the suite still runs.
@@ -167,7 +212,7 @@ If a name is missing: check the file name has no leading `_`, and that `NAME`
 ## Prove a new grader has teeth
 
 A grader that never fails is useless. Add a negative control in
-`src/evals/negative_controls.py`: a fake model from `src/evals/bad_models.py`
+`src/evals/negative_controls.py`: a fake model from `src/evals/fake_models/bad_agents.py`
 that misbehaves on purpose, a case, and the graders that must fail.
 `just eval-negative` (and CI) fails if any of them passes by mistake.
 

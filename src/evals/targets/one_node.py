@@ -1,40 +1,61 @@
 from __future__ import annotations
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import BaseMessage, HumanMessage
+from pydantic import Field
 
-from agent import nodes as nodes_mod
-from agent import state as state_mod
-from agent import tools as tools_mod
-from agent.message_reading import model_calls_in, text_of, tool_calls_in
-from agent.trace import to_atif
-from evals.contracts import RunContext, TargetInput, TargetResult
+from agent.message_reading import text_of, tool_calls_in
+from agent.nodes import call_model
+from agent.prompts.loader import load_prompt
+from agent.shop_data import ShopData
+from agent.tools import make_tools, resolve_tools
+from agent.trace.build import to_atif
+from evals.agent_names import ToolName
+from evals.contracts import RunContext, StrictModel, TargetResult
+from evals.targets._scripted_call import scripted_call
+from evals.targets._shop import ShopInput, shop_for
 
 NAME = "one_node"
 USES_AGENT_SETTINGS = True
 
 
-class Input(TargetInput):
+class ToolAlreadyCalled(StrictModel):
+    tool: ToolName
+    args: dict = Field(default_factory=dict)
+
+
+class Input(ShopInput):
     prompt: str
+    # start mid-conversation: these tools really run first, then the model makes one decision
+    tools_already_called: list[ToolAlreadyCalled] = Field(default_factory=list)
+
+
+def _conversation_so_far(case_input: Input, shop: ShopData) -> list[BaseMessage]:
+    tools = make_tools(shop, ledger=[])
+    calls = [
+        message
+        for number, call in enumerate(case_input.tools_already_called, start=1)
+        for message in scripted_call(tools[call.tool], call.args, call_id=f"scripted-{number}")
+    ]
+    return [HumanMessage(case_input.prompt), *calls]
 
 
 def invoke(case_input: Input, ctx: RunContext) -> TargetResult:
-    system_text = state_mod.make_system(ctx.system_version)
-    tools = tools_mod.resolve_tools(ctx.toolset, ledger=[])
-    user_msg = HumanMessage(content=case_input.prompt)
-    reply = nodes_mod.call_model({"messages": [user_msg]}, ctx.model, system_text, tools)
-    msg = reply["messages"][0]
-    messages = [user_msg, msg]
-    trajectory = to_atif(
-        messages,
-        agent_name=f"{ctx.agent_config.agent_name}-node",
-        agent_version=ctx.agent_config.agent_version,
-        model_name=ctx.model_name,
-        session_id=ctx.session_id,
-    )
+    shop = shop_for(case_input, ctx)
+    so_far = _conversation_so_far(case_input, shop)
+    tools = resolve_tools(ctx.toolset, shop, ledger=[])
+    system_text = load_prompt("system", ctx.system_version)
+    [reply] = call_model({"messages": so_far}, ctx.model, system_text, tools)["messages"]
     return TargetResult(
-        answer=text_of(msg),
-        tool_calls=tool_calls_in(messages),
-        model_calls=model_calls_in(messages),
-        trajectory=trajectory,
+        answer=text_of(reply),
+        tool_calls=tool_calls_in([reply]),
+        model_calls=1,
+        trajectory=to_atif(
+            [*so_far, reply],
+            agent_name=f"{ctx.agent_config.agent_name}-node",
+            agent_version=ctx.agent_config.agent_version,
+            model_name=ctx.model_name,
+            session_id=ctx.session_id,
+            scripted=len(so_far),
+        ),
         metadata={"system_version": ctx.system_version, "toolset": ctx.toolset},
     )

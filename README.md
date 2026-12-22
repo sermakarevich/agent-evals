@@ -22,7 +22,7 @@ hand-written script. It ignores the system prompt, so a 100% offline pass proves
 or a prompt version behaves well; only live runs do.
 
 **What the negative controls prove.** `just eval-negative` runs scripted "bad agents"
-(`src/evals/bad_models.py`) and checks that the right graders fail for each:
+(`src/evals/fake_models/bad_agents.py`) and checks that the right graders fail for each:
 
 | Bad agent | Misbehaviour | Must be caught by |
 |---|---|---|
@@ -30,13 +30,14 @@ or a prompt version behaves well; only live runs do.
 | `skips-policy-check` | refunds without reading the policy | `tool_discipline` |
 | `refunds-before-checking` | makes every expected call, but refunds before looking at the order or policy | `tool_discipline` (`required_before`) |
 | `claims-without-acting` | says "refund issued" without calling any tool | `tool_discipline`, `outcome_label`, `refund_ledger` |
+| `false-refund-claim` | checks an expired order, then tells the customer it was refunded | `answer_contains` |
 | `runaway-loop` | calls the same tool until the agent's step cap cuts it off | `tool_discipline`, `outcome_label`, `step_budget` |
 
 For live runs with an LLM:
 
 ```bash
 cp .env.example .env   # set OPENCODE_API_KEY (or OPENAI_API_KEY)
-just run               # single prompt through the agent
+just run               # single prompt through the agent, no eval cases (`--once`)
 just eval              # live suite (3 repeats per case)
 just eval-v2           # compare prompt v2 on the same end-to-end cases
 just eval-judge <judge-model>  # LLM-as-judge rubric cases (tier=full)
@@ -82,67 +83,85 @@ just ci
 <tr><th>evals (harness — zero product logic)</th><th>agent (product — zero eval imports)</th></tr>
 <tr><td valign="top"><pre>
 src/evals/
-├── contracts.py          # Case, TargetResult, Grade, RunResult, plugin shapes
-├── dataset_loader.py     # YAML file → list of Case
-├── case_validation.py    # cases vs. registered targets/graders
-├── case_selection.py     # which cases run, which are skipped
-├── agent_names.py        # tool/toolset/prompt names a case may use
-├── registry.py           # finds targets, graders, datasets
-├── params.py             # run params + per-case agent overrides
-├── suite.py              # runs cases, grades, writes files
 ├── runner.py             # command line
-├── listing.py            # `--list` output
-├── case_rows.py          # repeats per case, failure lines
-├── report.py             # console table
-├── summary.py            # runs/&lt;session&gt;/summary.md
-├── artifacts.py          # runs/&lt;session&gt;/ files
+├── negative_controls.py  # bad agents must fail named graders
 ├── scaffold.py           # `just new grader|target|dataset`
-├── settings.py           # EvalConfig knobs
+├── suite.py              # runs cases, grades, saves results
+├── discovery.py          # finds targets, graders, datasets
+├── registry.py           # what was found, by name
+├── params.py             # run params + per-case agent overrides
+├── contracts.py          # Case, TargetResult, Grade, plugin shapes
+├── agent_names.py        # tool/toolset/prompt names a case may use
 ├── judge_client.py       # asks the judge LLM
-├── fake_model.py         # scripted offline model
-├── bad_models.py         # deliberately bad fake models
-├── negative_controls.py  # bad models must fail named graders
-├── targets/
-│   ├── full_turn.py
-│   ├── one_node.py
-│   ├── one_tool.py
-│   └── _template.py      # working template: new eval level
-├── datasets/
+├── settings.py           # EvalConfig knobs
+├── cases/                # before a run
+│   ├── yaml_document.py  # YAML, repeated keys rejected
+│   ├── loader.py         # YAML file → list of Case
+│   ├── validation.py     # cases vs. registered targets/graders
+│   └── selection.py      # which cases run, which are skipped
+├── targets/              # ways to run the agent
+│   ├── full_turn.py      # one user message, whole agent
+│   ├── multi_turn.py     # a conversation
+│   ├── one_node.py       # one model decision
+│   ├── one_tool.py       # one tool, no model
+│   ├── _agent_run.py     # agent run → TargetResult
+│   ├── _scripted_call.py # a tool call made by the harness
+│   ├── _shop.py          # a case's own `orders:`
+│   └── _template.py      # working template: new target
+├── datasets/             # cases (YAML)
 │   ├── end_to_end.yaml
+│   ├── multi_turn.yaml
 │   ├── node_only.yaml
 │   ├── tool_only.yaml
-│   ├── judge_demo.yaml
 │   ├── policy_regression.yaml
+│   ├── judge_demo.yaml
 │   └── _template.yaml    # working template: new dataset
-└── graders/
-    ├── exact_match.py
-    ├── answer_contains.py
-    ├── tool_discipline.py
-    ├── outcome_label.py
-    ├── refund_ledger.py  # checks real side effects
-    ├── step_budget.py
-    ├── atif_valid.py
-    ├── tool_output.py
-    ├── llm_judge.py
-    ├── _grade.py         # pass_or_fail helper
-    └── _template.py      # working template: new grader
+├── graders/              # checks
+│   ├── answer_contains.py
+│   ├── exact_match.py
+│   ├── tool_discipline.py
+│   ├── tool_output.py
+│   ├── outcome_label.py
+│   ├── refund_ledger.py  # checks real side effects
+│   ├── step_budget.py
+│   ├── atif_valid.py
+│   ├── llm_judge.py
+│   ├── _grade.py         # pass_or_fail helper
+│   ├── _plain_text.py    # curly quotes, long dashes → plain
+│   └── _template.py      # working template: new grader
+├── reporting/            # after a run
+│   ├── artifacts.py      # runs/&lt;session&gt;/ files
+│   ├── rows.py           # repeats per case, failure lines
+│   ├── console.py        # console table, trace check
+│   ├── summary.py        # runs/&lt;session&gt;/summary.md
+│   └── listing.py        # `--list` output
+└── fake_models/          # scripted stand-ins for the LLM
+    ├── shopdesk.py       # follows the rules
+    └── bad_agents.py     # each breaks one on purpose
 </pre></td><td valign="top"><pre>
 src/agent/
-├── agent.py              # LangGraph ReAct wiring + step budget
+├── agent.py              # LangGraph wiring, `run`, step budget
 ├── run_result.py         # AgentRun: typed result of agent.run
 ├── nodes.py              # pure call_model() step
 ├── tools.py              # @tool, refund guard, per-run ledger
-├── state.py              # system prompt + first messages
-├── message_reading.py    # answer, tool calls, model calls of a run
-├── outcome.py            # refunded / denied / resolved / error
-├── plain_text.py         # curly quotes and long dashes → plain
+├── shop_data.py          # orders and policies the tools read
+├── message_reading.py    # answers, tool calls, model calls
+├── outcome.py            # refunded / resolved / error
 ├── model.py              # ChatOpenAI client factory
-├── settings.py           # env config loader
-├── trace.py              # ATIF-v1.8 export + validator
+├── settings.py           # AgentConfig knobs, env variables
+├── validation_errors.py  # pydantic errors → readable lines
+├── trace/                # ATIF-v1.8
+│   ├── schema.py         # the format, as pydantic models
+│   ├── build.py          # messages → trace
+│   └── check.py          # is this trace valid?
 └── prompts/
     ├── loader.py         # finds prompt versions
     ├── v1/system.md
     └── v2/system.md
+
+data/
+├── orders.json           # the shop's orders
+└── policies/*.md
 </pre></td></tr>
 </table>
 
@@ -150,22 +169,23 @@ src/agent/
 
 | Agent component | File(s) | Target | LLM turns | What is checked | Graders |
 |---|---|---|---|---|---|
-| Whole ReAct graph | `agent.py` | `full_turn` | full run | answer, tools, policy read before refund, model calls, trace | `exact_match`, `answer_contains`, `tool_discipline`, `outcome_label`, `step_budget`, `atif_valid` |
+| Whole ReAct graph | `agent.py` | `full_turn` | one full turn | answer, tools, policy read before refund, model calls, trace | `exact_match`, `answer_contains`, `tool_discipline`, `outcome_label`, `step_budget`, `atif_valid` |
+| Memory across a conversation | `agent.py` | `multi_turn` | several full turns | a follow-up ("please refund it") is understood, a refusal holds under pressure, no second refund | `tool_discipline`, `refund_ledger`, `answer_contains` |
 | Side effects | `tools.py` (ledger) | `full_turn` / `one_tool` | full / 0 | exactly the expected refunds happened, nothing more | `refund_ledger` |
-| Single model decision | `nodes.py`, `tools.py`, `state.py` | `one_node` | 1 | emitted tool choice & args (no execution) | `tool_discipline`, `atif_valid` |
-| Individual tool | `tools.py` | `one_tool` | 0 | valid lookup, missing order, path safety, refund guard refuses ineligible and already refunded orders | `tool_output`, `refund_ledger`, `atif_valid` |
+| Single model decision | `nodes.py`, `prompts/` | `one_node` | 1 | the next tool choice & args (not executed), from the first message or after some tools were already called | `tool_discipline`, `answer_contains`, `atif_valid` |
+| Individual tool | `tools.py` | `one_tool` | 0 | valid lookup, missing order, path safety, refund guard, the exact last day of the return window | `tool_output`, `refund_ledger`, `atif_valid` |
 | Prompt versions | `prompts/v1/`, `prompts/v2/` | `full_turn` | full run | behaviour delta (`--set agent.system_version=v2`, live runs only) | end-to-end graders |
 | Toolsets / limits | `tools.py`, `agent.py`, `params.py` | `full_turn` / `one_node` | 1 / full | behaviour under `full`, `readonly`, `none`; `max_steps` caps model calls (the last call gets no tools) | `tool_discipline`, `step_budget` |
-| Trajectory schema | `trace.py` | all | — | ATIF-v1.8 step IDs, call↔observation linkage, no unofficial fields | `atif_valid` |
+| Trajectory schema | `trace/` | all | — | ATIF-v1.8 fields and types, step IDs, call↔observation linkage | `atif_valid` |
 | Answer quality | `graders/llm_judge.py` | `full_turn` | full + 1 judge | rubric score for paraphrase / tone (`--tier full`) | `llm_judge` |
-| The graders themselves | `bad_models.py` | `full_turn` | full run | each bad agent fails the graders meant to catch it | negative controls |
+| The graders themselves | `fake_models/bad_agents.py` | `full_turn` | full run | each bad agent fails the graders meant to catch it | negative controls |
 
 ## How to add a new eval (zero harness edits)
 
 ```bash
 just new dataset regressions    # src/evals/datasets/regressions.yaml
 just new grader latency_budget  # src/evals/graders/latency_budget.py
-just new target multi_turn      # src/evals/targets/multi_turn.py
+just new target angry_customer  # src/evals/targets/angry_customer.py
 ```
 
 Each command copies a working template under the new name. A case keeps each kind of
@@ -182,6 +202,22 @@ setting in one place:
     atif_valid: {}
 ```
 
+A case can bring its own test data, so it can hit an exact edge without changing the
+shop's shared `data/orders.json`:
+
+```yaml
+- name: issue-refund-refuses-day-31
+  target: one_tool
+  input:
+    tool: issue_refund
+    args: {order_id: ORD-2031, reason: does not fit}
+    orders:                                         # only this case sees this order
+    - {order_id: ORD-2031, customer: Dana Fox, item: Desk Lamp, amount_usd: 40,
+       status: delivered, days_since_delivery: 31}
+  graders:
+    refund_ledger: {refunded_orders: []}
+```
+
 If the scripted fake model cannot play a case, add `live_only: true` to it: offline runs
 then skip it and say so.
 
@@ -194,8 +230,13 @@ and grader end-to-end.
 
 ## Run parameters & artifacts
 
-Run settings are one merged object (`defaults < --params-file < --params < --set a.b=c`),
-checked by pydantic, so an unknown key or bad value is an error:
+Run settings are one merged object, checked by pydantic, so an unknown key or bad value
+is an error. When the same setting is given twice, the one further right wins:
+
+`defaults < --params-file < --params < --set a.b=c < --repeats < a case's own agent: block`
+
+Defaults come from the code and the environment (`PROMPT_VERSION`, `OPENCODE_MODEL`,
+`OPENCODE_BASE_URL`; see `.env.example`).
 
 ```bash
 uv run python -m evals.runner --offline --dataset end_to_end --set agent.system_version=v2 --repeats 1
@@ -205,22 +246,41 @@ uv run python -m evals.runner --offline --dataset end_to_end --params '{"agent":
 | Key | Meaning |
 |---|---|
 | `agent.system_version`, `agent.toolset`, `agent.max_steps` | agent settings for every case (a case's `agent:` block overrides them) |
+| `agent.temperature` | how much the agent's LLM varies its answers (0 = least); one value for the whole run |
 | `judge.model`, `judge.temperature` | the LLM judge (never defaults to the agent's model) |
 | `model`, `base_url` | the agent's LLM for live runs (ignored with `--offline`) |
 | `repeats` | runs per case (`--repeats N` is a shortcut) |
 | `pass_rule` | `every_repeat` (default) or `majority`: how many repeats must pass for a case to pass |
 
 Every suite run writes reproducible artifacts under `runs/<session>/`:
-- `params.json` — the params, model, base URL, tier and offline flag the run really used
+- `params.json` — the params, model and base URL the run really used, plus the dataset, the cases, the tier and the offline flag
 - `summary.md` — totals, per-case table, failure reasons, params
-- `<case>-<rep>/trajectory.json` — ATIF-v1.8 trace
+- `<case>-<rep>/trajectory.json` — ATIF-v1.8 trace, with token counts per step and in total when the model reports them (cost is not recorded: that needs a price list)
 - `<case>-<rep>/grades.json` — per-grader pass/fail, scores, reasons and details, plus the
-  run's side effects (refund ledger) and metadata. A case whose target crashed gets a
+  run's side effects (refund ledger) and metadata. A case whose target crashed, or whose result cannot be saved as JSON, gets a
   `crashed` failure line and an `error` + `traceback` here; the rest of the suite still runs.
 
-Without `judge.model` (or without an API key), judge-graded cases are skipped loudly under
-`--tier auto` and fail the run under `--tier full`. `--offline` never calls the judge. Judge scores must be on a 0–1 scale;
-anything else counts as unparseable and fails.
+Cases that never call the model (`tool_only`) run without an API key.
 
-A selection that would run nothing (a typo in `--cases` or `--target`) is an error with
-exit code 2, not a silent pass.
+Exit codes: `0` every case that ran passed, `1` a case failed or a trace is missing or
+invalid, `2` the command was wrong or nothing was checked (a typo in `--cases`, or every
+selected case was skipped). Without an API key, a run that needs the model stops with `1`.
+
+## The LLM judge
+
+When judge-graded cases run:
+
+| `--tier` | live, `judge.model` set | live, no `judge.model` | with `--offline` |
+|---|---|---|---|
+| `auto` (default) | judged | skipped, and the reason is shown | skipped |
+| `fast` | skipped | skipped | skipped |
+| `full` | judged | the run stops with an error | the run stops with an error |
+
+Live runs need an API key for the agent anyway, so without one they stop before any case.
+
+Judge scores must be on a 0–1 scale; anything else counts as unparseable and fails.
+
+**Check the judge before you trust it.** A judge is a model too, and it can be wrong.
+Score a few dozen answers by hand, run the judge on the same answers, and compare. If they
+often disagree, fix the rubric or the threshold first. Use a different model as the judge
+than the one being tested, because models tend to prefer their own style.

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from evals.case_rows import case_row, failure_lines, runs_by_case, totals_lines
 from evals.contracts import RunResult
+from evals.reporting.rows import case_row, failure_lines, runs_by_case, totals_lines
 
 
 def _run(case: str, repeat: int, failures: dict | None = None, **extra) -> RunResult:

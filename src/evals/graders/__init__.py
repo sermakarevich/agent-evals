@@ -1,5 +1,5 @@
-"""Eval graders: one pure file per check.
+"""Eval graders: one file per check.
 
-Drop a new grader module here (see _template.py) to add a check without editing
-runner.py.
+Add a grader file here (see _template.py) to check something new without touching runner.py.
+Shared by the graders: _grade.py and _plain_text.py.
 """

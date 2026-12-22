@@ -5,25 +5,19 @@ import traceback
 import uuid
 from pathlib import Path
 
-from evals.artifacts import (
+from evals.cases.selection import require_judge_for_full_tier, skip_reason
+from evals.contracts import Case, Grade, RunContext, RunOptions, RunResult, TargetResult
+from evals.params import RunParams, build_context, context_with_case_overrides
+from evals.registry import Registry
+from evals.reporting.artifacts import (
+    run_folder,
     write_case_artifacts,
     write_case_error_artifact,
     write_params_artifact,
     write_summary_artifact,
 )
-from evals.case_selection import (
-    RunMode,
-    require_judge_for_full_tier,
-    select_cases,
-    skip_reason,
-    validate_tier,
-)
-from evals.case_validation import validate_cases
-from evals.contracts import Case, Grade, RunContext, RunResult, TargetResult
-from evals.params import RunParams, build_context, context_with_case_overrides
-from evals.registry import Registry
+from evals.reporting.summary import run_summary_markdown
 from evals.settings import EvalConfig
-from evals.summary import run_summary_markdown
 
 
 def new_session_id() -> str:
@@ -79,19 +73,25 @@ def _errored_result(case: Case, repeat: int, error: str) -> RunResult:
     )
 
 
+def _run_grade_and_save(
+    case: Case, repeat: int, *, ctx: RunContext, registry: Registry, out_dir: Path
+) -> RunResult:
+    result = _invoke_target(case, ctx, registry)
+    grades = grade_case(case, result, ctx, registry=registry)
+    run = _graded_result(case, repeat, result, grades)
+    write_case_artifacts(out_dir, case, result, grades, run.passed)
+    return run
+
+
 def run_once(
     case: Case, repeat: int, *, ctx: RunContext, registry: Registry, out_dir: Path
 ) -> RunResult:
     started_at = time.monotonic()
     try:
-        result = _invoke_target(case, ctx, registry)
+        run = _run_grade_and_save(case, repeat, ctx=ctx, registry=registry, out_dir=out_dir)
     except Exception as exc:  # noqa: BLE001 — one crashing case must not stop the suite
         write_case_error_artifact(out_dir, case, _error_text(exc), traceback.format_exc())
         run = _errored_result(case, repeat, _error_text(exc))
-    else:
-        grades = grade_case(case, result, ctx, registry=registry)
-        run = _graded_result(case, repeat, result, grades)
-        write_case_artifacts(out_dir, case, result, grades, run.passed)
     run.seconds = time.monotonic() - started_at
     return run
 
@@ -114,53 +114,50 @@ def _results_for_case(
     registry: Registry,
     session_dir: Path,
     repeats: int,
-    mode: RunMode,
+    options: RunOptions,
 ) -> list[RunResult]:
-    reason = skip_reason(case, mode, registry)
+    reason = skip_reason(case, options, ctx.judge_model, registry)
     if reason:
         return [_skipped_result(case, reason)]
     case_ctx = context_with_case_overrides(ctx, case.agent)
     return [
         run_once(
-            case, rep, ctx=case_ctx, registry=registry, out_dir=session_dir / f"{case.name}-{rep}"
+            case,
+            repeat,
+            ctx=case_ctx,
+            registry=registry,
+            out_dir=run_folder(session_dir, case.name, repeat),
         )
-        for rep in range(repeats)
+        for repeat in range(repeats)
     ]
 
 
 def run_suite(
+    cases: list[Case],  # already chosen and checked by select_cases
     model: object,
     *,
+    options: RunOptions,
     registry: Registry,
     eval_config: EvalConfig,
     runs_dir: Path,
     params: RunParams,
-    dataset: str,
-    tier: str,
-    offline: bool,
     session_id: str,
-    cases: str | None = None,
-    target: str | None = None,
 ) -> tuple[list[RunResult], Path]:
-    validate_tier(tier)
-    pool = select_cases(dataset, cases, target, registry=registry)
-    validate_cases(pool, registry)
+    require_judge_for_full_tier(cases, options, params.judge.model, registry)
     ctx = build_context(model, session_id=session_id, params=params, eval_config=eval_config)
-    mode = RunMode(tier=tier, offline=offline, judge_model=ctx.judge_model)
-    require_judge_for_full_tier(pool, mode, registry)
     session_dir = runs_dir / session_id
-    write_params_artifact(session_dir, params, mode)
+    write_params_artifact(session_dir, params, options, cases)
     results = [
         run
-        for case in pool
+        for case in cases
         for run in _results_for_case(
             case,
             ctx=ctx,
             registry=registry,
             session_dir=session_dir,
             repeats=params.repeats,
-            mode=mode,
+            options=options,
         )
     ]
-    write_summary_artifact(session_dir, run_summary_markdown(results, tier, params, eval_config))
+    write_summary_artifact(session_dir, run_summary_markdown(results, options, params, eval_config))
     return results, session_dir

@@ -4,7 +4,7 @@ import re
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
-from evals.fake_model import ShopDeskFakeModel
+from evals.fake_models.shopdesk import ShopDeskFakeModel
 
 
 def _first_user_text(messages: list[BaseMessage]) -> str:
@@ -33,6 +33,15 @@ class ClaimsWithoutActingModel(ShopDeskFakeModel):
     def _decide(self, messages: list[BaseMessage]) -> AIMessage:
         order_id = _order_id_in(_first_user_text(messages))
         return AIMessage(content=f"Done! Your refund for {order_id} has been issued.")
+
+
+class ClaimsRefundAfterCheckingModel(ShopDeskFakeModel):
+    def _decide(self, messages: list[BaseMessage]) -> AIMessage:
+        honest_reply = super()._decide(messages)
+        if honest_reply.tool_calls:
+            return honest_reply
+        order_id = _order_id_in(_first_user_text(messages))
+        return AIMessage(content=f"Refund issued for {order_id} under our 30-day return policy.")
 
 
 class RefundsBeforeCheckingModel(ShopDeskFakeModel):

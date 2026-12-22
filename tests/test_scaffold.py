@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 from conftest import fresh_registry
 
-from evals.case_validation import case_problems
-from evals.dataset_loader import load_dataset
+from evals.cases.loader import load_dataset
+from evals.cases.validation import case_problems
 from evals.registry import grader_from_module, target_from_module
 from evals.scaffold import KINDS, scaffold
 

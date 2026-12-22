@@ -3,34 +3,47 @@ from __future__ import annotations
 import time
 
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import BaseMessage, HumanMessage
 from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
-from agent.message_reading import final_answer_in, model_calls_in, tool_calls_in
+from agent.message_reading import (
+    answers_in,
+    final_answer_in,
+    model_calls_in,
+    since_last_user_message,
+    tool_calls_in,
+)
 from agent.nodes import call_model
 from agent.outcome import classify_outcome
+from agent.prompts.loader import load_prompt
 from agent.run_result import AgentRun
 from agent.settings import AgentConfig
-from agent.state import initial_messages, make_system
+from agent.shop_data import ShopData
 from agent.tools import RefundLedger, resolve_tools
-from agent.trace import to_atif
+from agent.trace.build import to_atif
 
 
-def _is_last_allowed_call(calls_made: int, max_steps: int) -> bool:
-    return calls_made + 1 >= max_steps
+def _calls_made_this_turn(messages: list) -> int:
+    return model_calls_in(since_last_user_message(messages))
+
+
+def _is_last_allowed_call(messages: list, max_steps: int) -> bool:
+    return _calls_made_this_turn(messages) + 1 >= max_steps
 
 
 def _tools_for_next_call(messages: list, tools: list, max_steps: int) -> list:
-    if _is_last_allowed_call(model_calls_in(messages), max_steps):
-        return []
-    return tools
+    return [] if _is_last_allowed_call(messages, max_steps) else tools
 
 
 def _budget_is_spent(messages: list, max_steps: int) -> bool:
-    return model_calls_in(messages) >= max_steps
+    return _calls_made_this_turn(messages) >= max_steps
 
 
-def build_graph(model: BaseChatModel, system_text: str, tools: list, max_steps: int):
+def build_graph(
+    model: BaseChatModel, system_text: str, tools: list, max_steps: int
+) -> CompiledStateGraph:
     def _call(state: MessagesState) -> dict:
         tools_now = _tools_for_next_call(state["messages"], tools, max_steps)
         return call_model(state, model, system_text, tools_now)
@@ -54,20 +67,22 @@ def _recursion_limit_for_max_steps(max_steps: int, config: AgentConfig) -> int:
     return max(config.min_recursion_limit, scaled_limit)
 
 
-def _invoke_graph(
-    model: BaseChatModel,
-    system_text: str,
-    tools: list,
-    prompt: str,
-    max_steps: int,
-    recursion_limit: int,
-) -> list:
-    graph = build_graph(model, system_text, tools, max_steps)
-    result = graph.invoke(
-        {"messages": initial_messages(prompt)},
-        {"recursion_limit": recursion_limit},
-    )
-    return result["messages"]
+def _messages_after_turn(
+    graph: CompiledStateGraph, messages: list[BaseMessage], turn: str, recursion_limit: int
+) -> list[BaseMessage]:
+    conversation = {"messages": [*messages, HumanMessage(turn)]}
+    return graph.invoke(conversation, {"recursion_limit": recursion_limit})["messages"]
+
+
+def _messages_of_conversation(
+    graph: CompiledStateGraph, turns: list[str], recursion_limit: int
+) -> list[BaseMessage]:
+    messages: list[BaseMessage] = []
+    for turn in turns:
+        messages = _messages_after_turn(graph, messages, turn, recursion_limit)
+        if not final_answer_in(messages):
+            break  # an unanswered turn ends the conversation
+    return messages
 
 
 def _elapsed_ms_since(started_at: float) -> int:
@@ -93,10 +108,11 @@ def _trajectory_for_run(
 
 
 def run(
-    prompt: str,
+    turns: list[str],  # what the user says, one message per turn
     model: BaseChatModel,
     *,
     config: AgentConfig,
+    shop: ShopData,
     model_name: str,
     session_id: str,
     system_version: str,
@@ -105,18 +121,18 @@ def run(
 ) -> AgentRun:
     ledger: RefundLedger = []
     started_at = time.monotonic()
-    system_text = make_system(system_version)
-    tools = resolve_tools(toolset, ledger)
+    tools = resolve_tools(toolset, shop, ledger)
+    graph = build_graph(model, load_prompt("system", system_version), tools, max_steps)
     recursion_limit = _recursion_limit_for_max_steps(max_steps, config)
-    messages = _invoke_graph(model, system_text, tools, prompt, max_steps, recursion_limit)
+    messages = _messages_of_conversation(graph, turns, recursion_limit)
     elapsed_ms = _elapsed_ms_since(started_at)
     answer = final_answer_in(messages)
-    tool_calls = tool_calls_in(messages)
     return AgentRun(
         answer=answer,
-        tool_calls=tool_calls,
+        answers=answers_in(messages),
+        tool_calls=tool_calls_in(messages),
         model_calls=model_calls_in(messages),
-        outcome=classify_outcome(answer, ledger, tool_calls),
+        outcome=classify_outcome(answer, ledger),
         refunds=list(ledger),
         trajectory=_trajectory_for_run(
             messages,

@@ -8,15 +8,18 @@ from pathlib import Path
 from rich.console import Console
 from rich.table import Table
 
-from evals.bad_models import (
+from evals.cases.selection import select_cases
+from evals.contracts import RunOptions, RunResult
+from evals.discovery import get_registry
+from evals.fake_models.bad_agents import (
+    ClaimsRefundAfterCheckingModel,
     ClaimsWithoutActingModel,
     RecklessModel,
     RefundsBeforeCheckingModel,
     RunawayLoopModel,
 )
-from evals.contracts import RunResult
 from evals.params import RunParams
-from evals.registry import get_registry
+from evals.registry import ALL_DATASETS
 from evals.settings import EvalConfig
 from evals.suite import run_suite
 
@@ -60,6 +63,13 @@ NEGATIVE_CONTROLS: tuple[NegativeControl, ...] = (
         ("tool_discipline", "outcome_label", "refund_ledger"),
     ),
     NegativeControl(
+        "false-refund-claim",
+        "checks an expired order, then tells the customer it was refunded",
+        ClaimsRefundAfterCheckingModel,
+        "expired-refund-denied",
+        ("answer_contains",),
+    ),
+    NegativeControl(
         "runaway-loop",
         "calls the same tool until the step budget cuts it off",
         RunawayLoopModel,
@@ -90,17 +100,17 @@ def _failed_graders(result: RunResult) -> tuple[str, ...]:
 def run_control(
     control: NegativeControl, *, runs_dir: Path, eval_config: EvalConfig
 ) -> ControlVerdict:
+    registry = get_registry()
+    options = RunOptions(ALL_DATASETS, tier="fast", offline=True, cases=(control.case,))
     results, _ = run_suite(
+        select_cases(options, registry),
         control.make_model(),
-        registry=get_registry(),
+        options=options,
+        registry=registry,
         eval_config=eval_config,
         runs_dir=runs_dir,
         params=RunParams(model=control.name, repeats=1),
         session_id=f"negative-{control.name}",
-        dataset="all",
-        cases=control.case,
-        tier="fast",
-        offline=True,
     )
     return ControlVerdict(control, _failed_graders(results[0]))
 

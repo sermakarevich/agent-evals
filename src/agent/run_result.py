@@ -2,13 +2,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from agent.outcome import OutcomeStatus
+
 
 @dataclass(frozen=True)
 class AgentRun:
-    answer: str
+    answer: str  # the last one
+    answers: list[str]  # one per answered user message
     tool_calls: list[dict]
     model_calls: int
-    outcome: str
+    outcome: OutcomeStatus
     refunds: list[dict]
     trajectory: dict
     system_version: str

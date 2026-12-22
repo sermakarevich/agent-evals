@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from evals.contracts import Case, RunContext, TargetResult
+from evals.contracts import Case, TargetResult
+from evals.discovery import get_registry
 from evals.graders import answer_contains
-from evals.registry import get_registry
+from evals.params import RunParams, build_context
+from evals.settings import EvalConfig
 
 CASE = Case(
     name="c",
@@ -12,7 +14,7 @@ CASE = Case(
     input={"prompt": "x"},
     graders={"answer_contains": {"phrases": ["x"]}},
 )
-CTX = RunContext(model=None, model_name="test", system_version="v1", toolset="full")
+CTX = build_context(None, session_id="s", params=RunParams(), eval_config=EvalConfig())
 
 
 def _grade(answer: str, phrases: list):

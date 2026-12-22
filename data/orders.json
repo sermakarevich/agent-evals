@@ -1,5 +1,5 @@
-{
-  "ORD-1001": {
+[
+  {
     "order_id": "ORD-1001",
     "customer": "Alice Kim",
     "item": "Wireless Headphones",
@@ -7,7 +7,7 @@
     "status": "delivered",
     "days_since_delivery": 10
   },
-  "ORD-1002": {
+  {
     "order_id": "ORD-1002",
     "customer": "Bob Patel",
     "item": "Standing Desk",
@@ -15,7 +15,7 @@
     "status": "delivered",
     "days_since_delivery": 45
   },
-  "ORD-1003": {
+  {
     "order_id": "ORD-1003",
     "customer": "Clara Diaz",
     "item": "USB-C Hub",
@@ -23,4 +23,4 @@
     "status": "in_transit",
     "days_since_delivery": null
   }
-}
+]

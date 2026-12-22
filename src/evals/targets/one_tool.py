@@ -1,63 +1,44 @@
 from __future__ import annotations
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from langchain_core.tools import BaseTool
-from pydantic import Field, ValidationError
+from langchain_core.messages import HumanMessage
+from pydantic import Field
 
-from agent import tools as tools_mod
-from agent.message_reading import tool_calls_in
-from agent.trace import to_atif
+from agent.message_reading import text_of, tool_calls_in
+from agent.tools import RefundLedger, make_tools
+from agent.trace.build import to_atif
 from evals.agent_names import ToolName
-from evals.contracts import RunContext, TargetInput, TargetResult
+from evals.contracts import NO_MODEL, RunContext, TargetResult
+from evals.targets._scripted_call import ERROR_PREFIX, scripted_call
+from evals.targets._shop import ShopInput, shop_for
 
 NAME = "one_tool"
 USES_AGENT_SETTINGS = False
-CALL_ID = "call-1"
-ERROR_PREFIX = "ERROR:"
+USES_MODEL = False
 
 
-def _output_or_bad_arguments_error(tool: BaseTool, args: dict) -> str:
-    try:
-        return str(tool.invoke(args))
-    except ValidationError as exc:
-        return f"{ERROR_PREFIX} {type(exc).__name__}: {exc}"
-
-
-def _harness_messages(tool_name: str, args: dict, output: str) -> list:
-    return [
-        HumanMessage(content=f"{tool_name}({args})"),
-        AIMessage(content="", tool_calls=[{"id": CALL_ID, "name": tool_name, "args": args}]),
-        ToolMessage(content=output, tool_call_id=CALL_ID),
-    ]
-
-
-def _without_llm_calls(trajectory: dict) -> dict:
-    trajectory["final_metrics"]["extra"]["llm_call_count"] = 0
-    return trajectory
-
-
-class Input(TargetInput):
+class Input(ShopInput):
     tool: ToolName
     args: dict = Field(default_factory=dict)
 
 
 def invoke(case_input: Input, ctx: RunContext) -> TargetResult:
-    ledger: tools_mod.RefundLedger = []
-    tool = tools_mod.make_tools(ledger)[case_input.tool]
-    output = _output_or_bad_arguments_error(tool, case_input.args)
-    messages = _harness_messages(case_input.tool, case_input.args, output)
-    trajectory = to_atif(
-        messages,
-        agent_name=f"{ctx.agent_config.agent_name}-tool",
-        agent_version=ctx.agent_config.agent_version,
-        model_name=ctx.model_name,
-        session_id=ctx.session_id,
-    )
+    ledger: RefundLedger = []
+    tool = make_tools(shop_for(case_input, ctx), ledger)[case_input.tool]
+    request = HumanMessage(f"{case_input.tool}({case_input.args})")
+    messages = [request, *scripted_call(tool, case_input.args, call_id="call-1")]
+    output = text_of(messages[-1])
     return TargetResult(
         answer=output,
         tool_calls=tool_calls_in(messages),
         model_calls=0,
-        trajectory=_without_llm_calls(trajectory),
+        trajectory=to_atif(
+            messages,
+            agent_name=f"{ctx.agent_config.agent_name}-tool",
+            agent_version=ctx.agent_config.agent_version,
+            model_name=NO_MODEL,
+            session_id=ctx.session_id,
+            scripted=len(messages),
+        ),
         outcome="error" if output.startswith(ERROR_PREFIX) else "resolved",
         side_effects={"refunds": list(ledger)},
         metadata={"tool": case_input.tool},

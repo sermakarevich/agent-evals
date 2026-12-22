@@ -6,10 +6,11 @@ from pathlib import Path
 from rich.console import Console
 from rich.table import Table
 
-from agent.trace import validate_atif
-from evals.case_rows import case_row, failure_lines, runs_by_case, totals_lines
+from agent.trace.check import validate_atif
 from evals.contracts import RunResult
 from evals.params import RunParams
+from evals.reporting.artifacts import run_folder, trajectory_file
+from evals.reporting.rows import case_row, failure_lines, runs_by_case, totals_lines
 from evals.settings import EvalConfig, PassRule
 
 CONSOLE_COLUMNS = ("case", "result", "model calls", "answer / error")
@@ -62,18 +63,19 @@ def print_totals(results: list[RunResult], pass_rule: PassRule) -> None:
         print(line)
 
 
-def _invalid_trajectory_files(session_dir: Path) -> list[Path]:
-    invalid = []
-    for trajectory_file in sorted(session_dir.glob("*/trajectory.json")):
-        errors = validate_atif(json.loads(trajectory_file.read_text()))
-        if errors:
-            invalid.append(trajectory_file)
-            print(f"ATIF invalid in {trajectory_file.parent.name}: {errors}")
-    return invalid
+def _trace_problems(trace_file: Path) -> list[str]:
+    try:
+        return validate_atif(json.loads(trace_file.read_text()))
+    except (OSError, ValueError) as exc:
+        return [f"{type(exc).__name__}: {exc}"]
 
 
 def verify_atif_trajectories(session_dir: Path, results: list[RunResult]) -> int:
-    traced = [run for run in results if not run.skipped and not run.error]
-    invalid = _invalid_trajectory_files(session_dir)
-    print(f"ATIF trajectories: {len(traced) - len(invalid)}/{len(traced)} valid in {session_dir}")
+    finished = [run for run in results if not run.skipped and not run.error]
+    folders = [run_folder(session_dir, run.case, run.repeat) for run in finished]
+    problems = {folder.name: _trace_problems(trajectory_file(folder)) for folder in folders}
+    invalid = {name: errors for name, errors in problems.items() if errors}
+    for name, errors in invalid.items():
+        print(f"ATIF invalid in {name}: {errors}")
+    print(f"ATIF trajectories: {len(folders) - len(invalid)}/{len(folders)} valid in {session_dir}")
     return len(invalid)

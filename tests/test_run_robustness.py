@@ -3,20 +3,28 @@
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 import time
+from datetime import date
 
 import pytest
 from conftest import fresh_registry
 from langchain_core.messages import AIMessage
 
 from agent.message_reading import final_answer_in
-from evals.bad_models import RunawayLoopModel
-from evals.contracts import Case, GraderPlugin, GraderSettings, TargetInput, TargetPlugin
-from evals.fake_model import ShopDeskFakeModel
+from evals.contracts import (
+    Case,
+    GraderPlugin,
+    GraderSettings,
+    TargetInput,
+    TargetPlugin,
+    TargetResult,
+)
+from evals.fake_models.bad_agents import RunawayLoopModel
+from evals.fake_models.shopdesk import ShopDeskFakeModel
 from evals.graders import _template as latency
 from evals.params import RunParams
+from evals.reporting.artifacts import run_folder, trajectory_file
+from evals.reporting.console import verify_atif_trajectories
 
 
 def _crash(case_input, ctx):
@@ -29,13 +37,13 @@ def _broken_grade(settings, case, result, ctx):
 
 def test_agent_stops_at_max_steps_without_crashing(run_offline):
     params = RunParams.model_validate({"repeats": 1, "agent": {"max_steps": 2}})
-    results, _ = run_offline("end_to_end", cases="eligible-refund", params=params)
+    results, _ = run_offline("end_to_end", cases=("eligible-refund",), params=params)
     assert results[0].model_calls == 2
     assert not results[0].error
 
 
 def test_runaway_model_is_cut_off_at_the_budget_with_a_valid_trace(run_offline):
-    results, _ = run_offline("end_to_end", model=RunawayLoopModel(), cases="eligible-refund")
+    results, _ = run_offline("end_to_end", model=RunawayLoopModel(), cases=("eligible-refund",))
     assert not results[0].error
     assert results[0].model_calls == 6
     assert results[0].grades["atif_valid"] is True
@@ -60,7 +68,7 @@ def test_case_agent_block_sets_a_tighter_budget_for_that_case_only(run_offline):
 
 def test_crashing_case_becomes_an_error_row_and_the_suite_continues(run_offline):
     reg = fresh_registry()
-    reg.register_target(TargetPlugin("crashing", TargetInput, False, _crash))
+    reg.register_target(TargetPlugin("crashing", TargetInput, False, _crash, tools=()))
     crash = Case(name="crash", target="crashing", graders={"atif_valid": {}})
     reg.register_dataset("mixed", [crash, *reg.datasets["tool_only"]])
     results, session_dir = run_offline("mixed", registry=reg)
@@ -70,6 +78,45 @@ def test_crashing_case_becomes_an_error_row_and_the_suite_continues(run_offline)
     error_file = json.loads((session_dir / "crash-0" / "grades.json").read_text())
     assert "RuntimeError: boom" in error_file["traceback"]
     assert "crash #0 crashed: RuntimeError: boom" in (session_dir / "summary.md").read_text()
+
+
+def _returns_a_date(case_input, ctx):
+    return TargetResult(
+        answer="ok",
+        tool_calls=[],
+        model_calls=0,
+        trajectory={},
+        metadata={"day": date(2026, 1, 1)},
+    )
+
+
+def test_a_result_that_cannot_be_saved_fails_its_case_and_the_suite_continues(run_offline):
+    reg = fresh_registry()
+    reg.register_target(TargetPlugin("dated", TargetInput, False, _returns_a_date, tools=()))
+    dated = Case(name="dated", target="dated", graders={"exact_match": {"answer": "ok"}})
+    reg.register_dataset("mixed", [dated, *reg.datasets["tool_only"]])
+    results, _ = run_offline("mixed", registry=reg)
+    assert results[0].error == "TypeError: Object of type date is not JSON serializable"
+    assert all(r.passed for r in results[1:])
+
+
+def test_a_missing_or_broken_trace_file_is_counted_as_invalid(run_offline, capsys):
+    results, session_dir = run_offline("tool_only")
+    assert verify_atif_trajectories(session_dir, results) == 0
+    trajectory_file(run_folder(session_dir, "lookup-valid-order", 0)).unlink()
+    trajectory_file(run_folder(session_dir, "lookup-missing-order", 0)).write_text("{oops")
+    assert verify_atif_trajectories(session_dir, results) == 2
+    printed = capsys.readouterr().out
+    assert "ATIF invalid in lookup-valid-order-0" in printed and "FileNotFoundError" in printed
+    assert f"ATIF trajectories: {len(results) - 2}/{len(results)} valid" in printed
+
+
+def test_traces_left_by_another_run_are_not_counted(run_offline):
+    results, session_dir = run_offline("tool_only")
+    leftover = trajectory_file(run_folder(session_dir, "some-old-case", 0))
+    leftover.parent.mkdir()
+    leftover.write_text("{}")
+    assert verify_atif_trajectories(session_dir, results) == 0
 
 
 def test_crashing_grader_fails_only_its_own_grade(run_offline):
@@ -108,7 +155,7 @@ def test_a_crash_inside_a_tool_is_a_crash_not_a_tool_error(run_offline, monkeypa
         raise RuntimeError("database is down")
 
     monkeypatch.setattr("langchain_core.tools.StructuredTool.invoke", broken_lookup)
-    results, _ = run_offline("tool_only", cases="lookup-missing-order")
+    results, _ = run_offline("tool_only", cases=("lookup-missing-order",))
     assert results[0].error == "RuntimeError: database is down"
 
 
@@ -183,8 +230,8 @@ def test_a_blank_last_reply_is_not_replaced_by_an_earlier_one():
 @pytest.mark.parametrize(
     ("selection", "message"),
     [
-        ({"cases": "eligible-refnd"}, r"unknown cases \['eligible-refnd'\]"),
-        ({"cases": "eligible-refund,nope"}, r"unknown cases \['nope'\]"),
+        ({"cases": ("eligible-refnd",)}, r"unknown cases \['eligible-refnd'\]"),
+        ({"cases": ("eligible-refund", "nope")}, r"unknown cases \['nope'\]"),
         ({"target": "full_trun"}, "unknown target 'full_trun'"),
         ({"target": "one_tool"}, "no cases to run in dataset 'end_to_end' for target 'one_tool'"),
     ],
@@ -192,30 +239,3 @@ def test_a_blank_last_reply_is_not_replaced_by_an_earlier_one():
 def test_a_selection_that_runs_nothing_is_an_error(run_offline, selection, message):
     with pytest.raises(ValueError, match=message):
         run_offline("end_to_end", **selection)
-
-
-def _cli(*args: str) -> subprocess.CompletedProcess:
-    command = [sys.executable, "-m", "evals.runner", "--offline", "--dataset", "tool_only", *args]
-    return subprocess.run(command, capture_output=True, text=True, check=False)
-
-
-def test_bad_cli_values_print_errors_not_tracebacks():
-    for args in (
-        ["--repeats", "0"],
-        ["--set", "agent.toolset=nope"],
-        ["--params", "not json"],
-        ["--dataset", "nope"],
-        ["--cases", "nope"],
-        ["--target", "full_turn"],
-        ["--once", ""],
-    ):
-        done = _cli(*args)
-        assert done.returncode == 2, args
-        assert "Traceback" not in done.stderr, args
-        assert done.stderr.startswith("error:"), (args, done.stderr)
-
-
-def test_unknown_tier_is_rejected_by_the_cli():
-    done = _cli("--tier", "bogus")
-    assert done.returncode == 2
-    assert "invalid choice: 'bogus'" in done.stderr

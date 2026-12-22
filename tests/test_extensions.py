@@ -5,7 +5,7 @@ from __future__ import annotations
 from conftest import fresh_registry
 from langchain_core.messages import AIMessage, HumanMessage
 
-from agent.trace import to_atif
+from agent.trace.build import to_atif
 from evals.contracts import (
     Case,
     Grade,
@@ -50,7 +50,7 @@ def prefix_grade(
 
 def test_custom_target_dataset_and_grader_run_without_harness_edits(run_offline):
     reg = fresh_registry()
-    reg.register_target(TargetPlugin("custom_echo", EchoInput, False, echo_invoke))
+    reg.register_target(TargetPlugin("custom_echo", EchoInput, False, echo_invoke, tools=()))
     reg.register_grader(GraderPlugin("custom_prefix", PrefixSettings, prefix_grade))
     case = Case(
         name="echo-check",

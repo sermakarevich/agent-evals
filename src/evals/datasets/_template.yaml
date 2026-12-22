@@ -9,8 +9,9 @@
 #   dataset: <name>              # must equal the file name without .yaml
 #   cases:
 #     - name: <unique-name>
-#       target: <target>         # full_turn | one_node | one_tool | your own
-#       input: {...}             # what the target receives, e.g. {prompt: ...}
+#       target: <target>         # full_turn | multi_turn | one_node | one_tool | your own
+#       input: {...}             # what the target receives, e.g. {prompt: ...};
+#                                #   orders: [...] adds test orders for this case only
 #       agent: {...}             # optional, targets that run the agent only:
 #                                #   system_version, toolset, max_steps
 #       graders:                 # grader name -> its settings ({} for none)

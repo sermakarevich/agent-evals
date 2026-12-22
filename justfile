@@ -20,7 +20,7 @@ test:
 eval-offline:
 	uv run python -m evals.runner --offline --dataset all --tier fast --repeats 1
 
-# Live evals across all datasets (3 repeats per case; judge cases skip loudly without an API key and judge model)
+# Live evals across all datasets (3 repeats per case; needs an API key; judge cases skip loudly without a judge model)
 eval:
 	uv run python -m evals.runner --dataset all
 

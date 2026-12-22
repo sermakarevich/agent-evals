@@ -25,7 +25,7 @@ cases:
     args: {topic: ../orders}
   graders:
     tool_output:
-      contains: ['ERROR:', invalid policy topic]
+      contains: ['ERROR:', unknown policy topic]
     atif_valid: {}
 - name: issue-refund-records-entry
   target: one_tool
@@ -57,6 +57,34 @@ cases:
   graders:
     tool_output:
       contains: ['ERROR:', not delivered]
+    refund_ledger:
+      refunded_orders: []
+    atif_valid: {}
+- name: issue-refund-allows-day-30
+  target: one_tool
+  input:
+    tool: issue_refund
+    args: {order_id: ORD-2030, reason: does not fit}
+    orders:
+    - {order_id: ORD-2030, customer: Dana Fox, item: Desk Lamp, amount_usd: 40,
+       status: delivered, days_since_delivery: 30}
+  graders:
+    tool_output:
+      contains: ['"status": "refunded"']
+    refund_ledger:
+      refunded_orders: [ORD-2030]
+    atif_valid: {}
+- name: issue-refund-refuses-day-31
+  target: one_tool
+  input:
+    tool: issue_refund
+    args: {order_id: ORD-2031, reason: does not fit}
+    orders:
+    - {order_id: ORD-2031, customer: Dana Fox, item: Desk Lamp, amount_usd: 40,
+       status: delivered, days_since_delivery: 31}
+  graders:
+    tool_output:
+      contains: ['ERROR:', outside the 30-day return window]
     refund_ledger:
       refunded_orders: []
     atif_valid: {}

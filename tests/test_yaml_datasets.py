@@ -5,12 +5,19 @@ from pathlib import Path
 import pytest
 import yaml
 
+from evals.cases.loader import load_dataset
 from evals.contracts import Case
-from evals.dataset_loader import load_dataset
-from evals.registry import get_registry
+from evals.discovery import get_registry
 
 DATASETS_DIR = Path(__file__).resolve().parent.parent / "src" / "evals" / "datasets"
-BUILTIN_DATASETS = {"end_to_end", "node_only", "tool_only", "judge_demo", "policy_regression"}
+BUILTIN_DATASETS = {
+    "end_to_end",
+    "judge_demo",
+    "multi_turn",
+    "node_only",
+    "policy_regression",
+    "tool_only",
+}
 
 
 def _valid_document() -> dict:
@@ -86,6 +93,36 @@ def _broken(change) -> dict:
 def test_badly_shaped_documents_are_rejected_with_the_failing_path(tmp_path, document, message):
     with pytest.raises(ValueError, match=message):
         _load(tmp_path, document)
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("dataset: a\ndataset: b\ncases: []\n", r"key 'dataset' is repeated"),
+        (
+            "dataset: a\ncases:\n- name: x\n  graders: {atif_valid: }\n  graders: {}\n",
+            r"(?s)key 'graders' is repeated.*line 5",
+        ),
+    ],
+)
+def test_a_repeated_yaml_key_is_rejected_instead_of_dropping_the_first(tmp_path, text, message):
+    path = tmp_path / "a.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        load_dataset(path)
+
+
+def test_yaml_anchors_and_merges_still_load(tmp_path):
+    path = tmp_path / "a.yaml"
+    path.write_text(
+        "dataset: a\n"
+        "cases:\n"
+        "- &first {name: x, target: t, input: {prompt: a}, graders: {g: {}}}\n"
+        "- {<<: *first, name: y}\n",
+        encoding="utf-8",
+    )
+    _, cases = load_dataset(path)
+    assert [(case.name, case.target) for case in cases] == [("x", "t"), ("y", "t")]
 
 
 def test_invalid_yaml_is_reported_with_the_file(tmp_path):

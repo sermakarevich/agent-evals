@@ -2,6 +2,11 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
+
+
+def _default_data_dir() -> Path:
+    return Path(__file__).resolve().parent.parent.parent / "data"
 
 
 @dataclass(frozen=True)
@@ -12,7 +17,7 @@ class AgentConfig:
     openai_default_model: str = "gpt-4o-mini"  # OpenAI model when its env var is unset
     default_toolset: str = "full"  # toolset when a run does not name one
     default_prompt_version: str = "v1"  # prompt version when PROMPT_VERSION is unset
-    max_steps: int = 6  # maximum model calls in one run; the last call gets no tools
+    max_steps: int = 6  # maximum model calls per user message; the last call gets no tools
     min_recursion_limit: int = 12  # safety net: minimum graph recursion limit for a run
     recursion_steps_multiplier: int = 3  # recursion limit added per allowed model step
     recursion_steps_margin: int = 4  # recursion limit added beyond the per-step allowance
@@ -21,6 +26,7 @@ class AgentConfig:
     max_retries: int = 0  # chat model retries after a failed request
     agent_name: str = "shopdesk-agent"  # agent name recorded in ATIF trajectories
     agent_version: str = "0.1.0"  # agent version recorded in ATIF trajectories
+    data_dir: Path = field(default_factory=_default_data_dir)  # orders.json and policies/
 
 
 @dataclass(frozen=True)

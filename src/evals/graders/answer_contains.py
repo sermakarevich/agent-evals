@@ -4,9 +4,9 @@ from typing import Annotated
 
 from pydantic import Field
 
-from agent.plain_text import with_plain_punctuation
 from evals.contracts import Case, Grade, GraderSettings, RunContext, TargetResult
 from evals.graders._grade import pass_or_fail
+from evals.graders._plain_text import with_plain_punctuation
 
 NAME = "answer_contains"
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Annotated
 
 from pydantic import AfterValidator
@@ -8,24 +9,15 @@ from agent.prompts.loader import available_versions
 from agent.tools import TOOLSETS
 
 
-def _known_system_version(version: str) -> str:
-    if version in available_versions():
-        return version
-    raise ValueError(f"unknown system_version {version!r} (known: {available_versions()})")
+def _one_of(kind: str, known_names: Callable[[], list[str]]) -> AfterValidator:
+    def _known(name: str) -> str:
+        if name in known_names():
+            return name
+        raise ValueError(f"unknown {kind} {name!r} (known: {known_names()})")
+
+    return AfterValidator(_known)
 
 
-def _known_toolset(toolset: str) -> str:
-    if toolset in TOOLSETS:
-        return toolset
-    raise ValueError(f"unknown toolset {toolset!r} (known: {sorted(TOOLSETS)})")
-
-
-def _known_tool(name: str) -> str:
-    if name in TOOLSETS["full"]:
-        return name
-    raise ValueError(f"unknown tool {name!r} (known: {TOOLSETS['full']})")
-
-
-SystemVersion = Annotated[str, AfterValidator(_known_system_version)]
-Toolset = Annotated[str, AfterValidator(_known_toolset)]
-ToolName = Annotated[str, AfterValidator(_known_tool)]
+SystemVersion = Annotated[str, _one_of("system_version", available_versions)]
+Toolset = Annotated[str, _one_of("toolset", lambda: sorted(TOOLSETS))]
+ToolName = Annotated[str, _one_of("tool", lambda: TOOLSETS["full"])]

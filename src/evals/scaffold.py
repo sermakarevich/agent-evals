@@ -22,7 +22,7 @@ class Kind:
 
 KINDS = {
     "grader": Kind("graders", "_template.py", ".py", "latency_budget_example"),
-    "target": Kind("targets", "_template.py", ".py", "multi_turn_example"),
+    "target": Kind("targets", "_template.py", ".py", "shouting_customer_example"),
     "dataset": Kind("datasets", "_template.yaml", ".yaml", "example_regression_suite"),
 }
 

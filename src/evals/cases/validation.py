@@ -2,18 +2,15 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
-from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ValidationError
 
-from evals.contracts import Case
-from evals.dataset_loader import validation_error_lines
+from agent.validation_errors import validation_error_lines
+from evals.contracts import Case, GraderPlugin
 from evals.params import AgentOverrides
+from evals.registry import Registry
 
-if TYPE_CHECKING:
-    from evals.registry import Registry
-
-CaseCheck = Callable[[Case, "Registry"], list[str]]
+CaseCheck = Callable[[Case, Registry], list[str]]
 
 
 def _problems_fitting(model: type[BaseModel], data: dict, where: str) -> list[str]:
@@ -22,6 +19,10 @@ def _problems_fitting(model: type[BaseModel], data: dict, where: str) -> list[st
     except ValidationError as exc:
         return [f"{where}.{line}" for line in validation_error_lines(exc)]
     return []
+
+
+def _known_graders_of(case: Case, registry: Registry) -> dict[str, GraderPlugin]:
+    return {name: registry.graders[name] for name in case.graders if name in registry.graders}
 
 
 def _check_target_exists(case: Case, registry: Registry) -> list[str]:
@@ -61,11 +62,30 @@ def _check_graders_exist(case: Case, registry: Registry) -> list[str]:
 def _check_grader_settings_fit(case: Case, registry: Registry) -> list[str]:
     return [
         problem
-        for name, settings in case.graders.items()
-        if name in registry.graders
-        for problem in _problems_fitting(
-            registry.graders[name].settings, settings, f"graders.{name}"
-        )
+        for name, grader in _known_graders_of(case, registry).items()
+        for problem in _problems_fitting(grader.settings, case.graders[name], f"graders.{name}")
+    ]
+
+
+def _tools_named_in(settings: dict, grader: GraderPlugin) -> set[str]:
+    try:
+        return grader.settings.model_validate(settings).tool_names()
+    except ValidationError:
+        return set()  # _check_grader_settings_fit reports it
+
+
+def _check_target_has_the_tools_graders_name(case: Case, registry: Registry) -> list[str]:
+    if case.target not in registry.targets:
+        return []
+    tools = registry.targets[case.target].tools
+    unknown = {
+        name: sorted(_tools_named_in(case.graders[name], grader) - set(tools))
+        for name, grader in _known_graders_of(case, registry).items()
+    }
+    return [
+        f"graders.{name}: unknown tools {names} (target {case.target!r} has {list(tools)})"
+        for name, names in unknown.items()
+        if names
     ]
 
 
@@ -76,6 +96,7 @@ CASE_CHECKS: tuple[CaseCheck, ...] = (
     _check_target_reads_agent_overrides,
     _check_graders_exist,
     _check_grader_settings_fit,
+    _check_target_has_the_tools_graders_name,
 )
 
 

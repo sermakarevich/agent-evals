@@ -6,7 +6,10 @@ from dataclasses import dataclass, field
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from agent.settings import AgentConfig
+from agent.shop_data import ShopData
 from evals.settings import EvalConfig
+
+NO_MODEL = "none"  # model name recorded when nothing in the run calls a model
 
 
 class StrictModel(BaseModel):
@@ -14,7 +17,8 @@ class StrictModel(BaseModel):
 
 
 class GraderSettings(StrictModel):
-    pass
+    def tool_names(self) -> set[str]:  # tools these settings mention; the target must have them
+        return set()
 
 
 class TargetInput(StrictModel):
@@ -37,26 +41,28 @@ class Case(StrictModel):
         return {name: {} if settings is None else settings for name, settings in graders.items()}
 
 
-def _default_max_steps() -> int:
-    return AgentConfig().max_steps
-
-
-def _default_judge_temperature() -> float:
-    return EvalConfig().default_judge_temperature
+@dataclass(frozen=True)
+class RunOptions:
+    dataset: str  # dataset name, or "all"
+    tier: str  # auto, fast or full: whether judge cases run
+    offline: bool  # True: the scripted fake model answers, and the judge is never called
+    cases: tuple[str, ...] | None = None  # only these cases; None: every case
+    target: str | None = None  # only cases of this target; None: every target
 
 
 @dataclass(frozen=True)
 class RunContext:
-    model: object
+    model: object  # chat model, or None when no selected case calls one
     model_name: str
     system_version: str
     toolset: str
-    session_id: str = "session-1"
-    judge_model: str = ""
-    judge_temperature: float = field(default_factory=_default_judge_temperature)
-    agent_config: AgentConfig = field(default_factory=AgentConfig)
-    max_steps: int = field(default_factory=_default_max_steps)
-    eval_config: EvalConfig = field(default_factory=EvalConfig)
+    max_steps: int
+    session_id: str
+    judge_model: str
+    judge_temperature: float
+    agent_config: AgentConfig
+    eval_config: EvalConfig
+    shop: ShopData  # orders and policies the tools read
 
 
 @dataclass
@@ -115,3 +121,5 @@ class TargetPlugin:
     input: type[TargetInput]  # pydantic model of case.input for this target
     uses_agent_settings: bool  # True when case.agent (system_version, toolset, max_steps) applies
     invoke: InvokeFn
+    tools: tuple[str, ...]  # tools a run of this target can call; graders may name only these
+    uses_model: bool = True  # False when it never calls the model, so its cases need no API key

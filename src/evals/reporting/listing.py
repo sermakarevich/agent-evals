@@ -5,18 +5,17 @@ import json
 from pydantic import BaseModel
 
 from evals.params import AgentOverrides, RunParams
-from evals.registry import Registry
+from evals.registry import ALL_DATASETS, Registry
 
 
 def _fields_text(model: type[BaseModel]) -> str:
-    fields = [
-        f"{name}{'' if info.is_required() else '?'}" for name, info in model.model_fields.items()
-    ]
-    return ", ".join(fields) or "(none)"
+    required = [name for name, info in model.model_fields.items() if info.is_required()]
+    optional = [f"{name}?" for name in model.model_fields if name not in required]
+    return ", ".join([*required, *optional]) or "(none)"
 
 
 def print_components(registry: Registry) -> None:
-    print(f"datasets: {', '.join(['all', *sorted(registry.datasets)])}")
+    print(f"datasets: {', '.join([ALL_DATASETS, *sorted(registry.datasets)])}")
     print("targets (input fields; ? = optional):")
     for name, target in sorted(registry.targets.items()):
         agent = "  + agent: " + _fields_text(AgentOverrides) if target.uses_agent_settings else ""

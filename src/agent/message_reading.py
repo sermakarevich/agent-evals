@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
 
 def text_of(msg: BaseMessage) -> str:
@@ -23,8 +23,17 @@ def tool_calls_in(messages: list) -> list[dict]:
     ]
 
 
+def since_last_user_message(messages: list) -> list:
+    positions = [i for i, msg in enumerate(messages) if isinstance(msg, HumanMessage)]
+    return messages[positions[-1] :]
+
+
 def _is_final_answer(reply: AIMessage) -> bool:
     return not reply.tool_calls
+
+
+def answers_in(messages: list) -> list[str]:
+    return [text_of(reply) for reply in _model_replies_in(messages) if _is_final_answer(reply)]
 
 
 def final_answer_in(messages: list) -> str:

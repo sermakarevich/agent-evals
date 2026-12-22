@@ -9,6 +9,7 @@ from pydantic import Field, PositiveInt
 
 from agent.prompts.loader import default_version
 from agent.settings import AgentConfig
+from agent.shop_data import load_shop_data
 from evals.agent_names import SystemVersion, Toolset
 from evals.contracts import RunContext, StrictModel
 from evals.settings import EvalConfig, PassRule
@@ -24,6 +25,10 @@ def _default_toolset() -> str:
 
 def _default_max_steps() -> int:
     return AgentConfig().max_steps
+
+
+def _default_temperature() -> float:
+    return AgentConfig().temperature
 
 
 def _default_judge_temperature() -> float:
@@ -42,9 +47,10 @@ class AgentSettings(StrictModel):
     system_version: SystemVersion = Field(default_factory=_default_system_version)
     toolset: Toolset = Field(default_factory=_default_toolset)
     max_steps: PositiveInt = Field(default_factory=_default_max_steps)
+    temperature: float = Field(default_factory=_default_temperature, ge=0)
 
 
-class AgentOverrides(StrictModel):
+class AgentOverrides(StrictModel):  # what one case may change; the rest is shared by the run
     system_version: SystemVersion | None = None
     toolset: Toolset | None = None
     max_steps: PositiveInt | None = None
@@ -120,6 +126,10 @@ def resolve_params(params_json: str | None, params_file: str | None, sets: list[
     return RunParams.model_validate(merged)
 
 
+def agent_config_for(params: RunParams) -> AgentConfig:
+    return AgentConfig(temperature=params.agent.temperature)
+
+
 def build_context(
     model: object,
     *,
@@ -127,6 +137,7 @@ def build_context(
     params: RunParams,
     eval_config: EvalConfig,
 ) -> RunContext:
+    agent_config = agent_config_for(params)
     return RunContext(
         model=model,
         model_name=params.model,
@@ -136,8 +147,9 @@ def build_context(
         session_id=session_id,
         judge_model=params.judge.model,
         judge_temperature=params.judge.temperature,
-        agent_config=AgentConfig(),
+        agent_config=agent_config,
         eval_config=eval_config,
+        shop=load_shop_data(agent_config.data_dir),
     )
 
 

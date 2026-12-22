@@ -5,39 +5,48 @@ import sys
 from dataclasses import replace
 
 from agent.model import make_model
-from agent.settings import AgentConfig, load_settings
-from evals.case_rows import runs_by_case
-from evals.case_selection import KNOWN_TIERS
-from evals.contracts import RunResult
-from evals.fake_model import ShopDeskFakeModel
+from agent.settings import load_settings
+from evals.cases.selection import KNOWN_TIERS, any_case_uses_the_model, select_cases
+from evals.contracts import NO_MODEL, Case, RunOptions, RunResult
+from evals.discovery import get_registry
+from evals.fake_models.shopdesk import ShopDeskFakeModel
 from evals.judge_client import JudgeUnavailable
-from evals.listing import print_components
-from evals.params import RunParams, build_context, resolve_params
-from evals.registry import Registry, get_registry
-from evals.report import print_failures, print_results_table, print_totals, verify_atif_trajectories
+from evals.params import RunParams, agent_config_for, build_context, resolve_params
+from evals.registry import Registry
+from evals.reporting.console import (
+    print_failures,
+    print_results_table,
+    print_totals,
+    verify_atif_trajectories,
+)
+from evals.reporting.listing import print_components
+from evals.reporting.rows import runs_by_case
 from evals.settings import EvalConfig
 from evals.suite import new_session_id, run_suite
 
 OFFLINE_MODEL_NAME = "fake-shopdesk"
+_SUITE_OPTIONS = ("dataset", "cases", "target", "repeats", "tier")  # --once has no use for these
 
 
 def _parse_args(eval_config: EvalConfig) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run ShopDesk evals across targets and graders.")
     parser.add_argument("--once", help="run one prompt through full_turn and print the answer")
     parser.add_argument(
-        "--dataset", default=eval_config.default_dataset, help="dataset name or 'all'"
+        "--dataset", help=f"dataset name or 'all' (default: {eval_config.default_dataset})"
     )
-    parser.add_argument("--cases", default=None, help="comma-separated case names")
-    parser.add_argument("--target", default=None, help="only cases of this target")
+    parser.add_argument("--cases", help="comma-separated case names")
+    parser.add_argument("--target", help="only cases of this target")
+    parser.add_argument("--repeats", type=int, help="runs per case (same as --set repeats=N)")
     parser.add_argument(
-        "--repeats", type=int, default=None, help="runs per case (same as --set repeats=N)"
+        "--tier",
+        choices=KNOWN_TIERS,
+        help=f"when judge cases run (default: {eval_config.default_tier})",
     )
-    parser.add_argument("--tier", default=eval_config.default_tier, choices=KNOWN_TIERS)
     parser.add_argument(
         "--offline", action="store_true", help="use the built-in scripted fake model"
     )
-    parser.add_argument("--params", default=None, help="JSON object merged over defaults")
-    parser.add_argument("--params-file", default=None, help="path to a JSON params file")
+    parser.add_argument("--params", help="JSON object merged over defaults")
+    parser.add_argument("--params-file", help="path to a JSON params file")
     parser.add_argument(
         "--set", action="append", default=[], help="repeatable key.path=value override"
     )
@@ -52,8 +61,26 @@ def _params_from_args(args: argparse.Namespace) -> RunParams:
     return resolve_params(args.params, args.params_file, [*args.set, *repeats])
 
 
+def _given_or(default: str, value: str | None) -> str:
+    return default if value is None else value
+
+
+def _case_names(text: str | None) -> tuple[str, ...] | None:
+    return None if text is None else tuple(name.strip() for name in text.split(","))
+
+
+def _options_from_args(args: argparse.Namespace, eval_config: EvalConfig) -> RunOptions:
+    return RunOptions(
+        dataset=_given_or(eval_config.default_dataset, args.dataset),
+        tier=_given_or(eval_config.default_tier, args.tier),
+        offline=args.offline,
+        cases=_case_names(args.cases),
+        target=args.target,
+    )
+
+
 def _live_model_and_params(params: RunParams) -> tuple[object, RunParams]:
-    settings = load_settings(AgentConfig())
+    settings = load_settings(agent_config_for(params))
     overrides = {"model": params.model, "base_url": params.base_url}
     settings = replace(settings, **{key: value for key, value in overrides.items() if value})
     used = {"model": settings.model, "base_url": settings.base_url}
@@ -65,11 +92,20 @@ def _offline_model_and_params(params: RunParams) -> tuple[object, RunParams]:
     return ShopDeskFakeModel(), params.model_copy(update=used)
 
 
-def _model_and_params(args: argparse.Namespace) -> tuple[object, RunParams]:
-    requested = _params_from_args(args)
-    if args.offline:
-        return _offline_model_and_params(requested)
-    return _live_model_and_params(requested)
+def _model_and_params(params: RunParams, *, offline: bool) -> tuple[object, RunParams]:
+    return _offline_model_and_params(params) if offline else _live_model_and_params(params)
+
+
+def _no_model_and_params(params: RunParams) -> tuple[None, RunParams]:
+    return None, params.model_copy(update={"model": NO_MODEL, "base_url": ""})
+
+
+def _model_and_params_for(
+    cases: list[Case], params: RunParams, options: RunOptions, registry: Registry
+) -> tuple[object, RunParams]:
+    if any_case_uses_the_model(cases, registry):
+        return _model_and_params(params, offline=options.offline)
+    return _no_model_and_params(params)
 
 
 def _reject_blank_prompt(prompt: str) -> None:
@@ -77,13 +113,21 @@ def _reject_blank_prompt(prompt: str) -> None:
         raise ValueError("--once needs a prompt, got an empty one")
 
 
+def _reject_suite_options(args: argparse.Namespace) -> None:
+    given = [f"--{name}" for name in _SUITE_OPTIONS if getattr(args, name) is not None]
+    if given:
+        raise ValueError(f"--once runs one prompt and no eval cases: remove {', '.join(given)}")
+
+
 def _print_once_answer(
-    prompt: str, model: object, params: RunParams, eval_config: EvalConfig, registry: Registry
+    args: argparse.Namespace, eval_config: EvalConfig, registry: Registry
 ) -> int:
-    _reject_blank_prompt(prompt)
+    _reject_blank_prompt(args.once)
+    _reject_suite_options(args)
+    model, params = _model_and_params(_params_from_args(args), offline=args.offline)
     ctx = build_context(model, session_id="once", params=params, eval_config=eval_config)
     full_turn = registry.targets["full_turn"]
-    print(full_turn.invoke(full_turn.input(prompt=prompt), ctx).answer)
+    print(full_turn.invoke(full_turn.input(prompt=args.once), ctx).answer)
     return 0
 
 
@@ -92,31 +136,31 @@ def _any_case_failed(results: list[RunResult], params: RunParams) -> bool:
     return any(not case.passed for case in cases if not case.skipped)
 
 
-def _run_and_report(
-    args: argparse.Namespace,
-    model: object,
-    params: RunParams,
-    eval_config: EvalConfig,
-    registry: Registry,
-) -> int:
+def _reject_run_that_checked_nothing(results: list[RunResult]) -> None:
+    if all(run.skipped for run in results):
+        raise ValueError("nothing was checked: every selected case was skipped")
+
+
+def _run_and_report(args: argparse.Namespace, eval_config: EvalConfig, registry: Registry) -> int:
+    options = _options_from_args(args, eval_config)
+    cases = select_cases(options, registry)
+    model, params = _model_and_params_for(cases, _params_from_args(args), options, registry)
     results, session_dir = run_suite(
+        cases,
         model,
+        options=options,
         registry=registry,
         eval_config=eval_config,
         runs_dir=eval_config.runs_dir,
         params=params,
-        dataset=args.dataset,
-        tier=args.tier,
-        offline=args.offline,
         session_id=new_session_id(),
-        cases=args.cases,
-        target=args.target,
     )
     print_results_table(results, params, eval_config)
     print_failures(results, eval_config)
     print_totals(results, params.pass_rule)
     bad_traces = verify_atif_trajectories(session_dir, results)
     print(f"summary: {session_dir / 'summary.md'}")
+    _reject_run_that_checked_nothing(results)
     return 1 if _any_case_failed(results, params) or bad_traces else 0
 
 
@@ -125,10 +169,9 @@ def _main_with_args(args: argparse.Namespace, eval_config: EvalConfig) -> int:
     if args.list:
         print_components(registry)
         return 0
-    model, params = _model_and_params(args)
     if args.once is not None:
-        return _print_once_answer(args.once, model, params, eval_config, registry)
-    return _run_and_report(args, model, params, eval_config, registry)
+        return _print_once_answer(args, eval_config, registry)
+    return _run_and_report(args, eval_config, registry)
 
 
 def main() -> int:

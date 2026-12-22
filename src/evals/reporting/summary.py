@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import json
 
-from evals.case_rows import COLUMNS, case_row, failure_lines, runs_by_case, totals_lines
-from evals.contracts import RunResult
+from evals.contracts import RunOptions, RunResult
 from evals.params import RunParams
+from evals.reporting.rows import COLUMNS, case_row, failure_lines, runs_by_case, totals_lines
 from evals.settings import EvalConfig
 
 
@@ -25,11 +25,11 @@ def _markdown_table(
 
 
 def run_summary_markdown(
-    results: list[RunResult], tier: str, params: RunParams, eval_config: EvalConfig
+    results: list[RunResult], options: RunOptions, params: RunParams, eval_config: EvalConfig
 ) -> str:
     failures = failure_lines(results) or ["none"]
     lines = [
-        f"# Eval run: model `{params.model}`, tier `{tier}`",
+        f"# Eval run: dataset `{options.dataset}`, model `{params.model}`, tier `{options.tier}`",
         "",
         *(f"- {line}" for line in totals_lines(results, params.pass_rule)),
         "",

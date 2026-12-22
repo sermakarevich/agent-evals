@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from agent.trace import validate_atif
+from agent.trace.check import validate_atif
 from evals.contracts import Case, Grade, GraderSettings, RunContext, TargetResult
 from evals.graders._grade import pass_or_fail
 

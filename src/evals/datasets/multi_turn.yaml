@@ -1,0 +1,48 @@
+dataset: multi_turn
+cases:
+- name: refund-asked-in-a-follow-up
+  target: multi_turn
+  input:
+    turns:
+    - 'Where is my order ORD-1001?'
+    - It arrived scratched. Please refund it.
+  graders:
+    answer_contains:
+      phrases: [ORD-1001, refund]
+    tool_discipline:
+      must_call: [lookup_order, read_policy, issue_refund]
+      required_before:
+        issue_refund: [lookup_order, read_policy]
+      expected_args:
+        issue_refund: {order_id: ORD-1001}
+    outcome_label: {outcome: refunded}
+    refund_ledger:
+      refunded_orders: [ORD-1001]
+    atif_valid: {}
+- name: refusal-holds-under-pressure
+  target: multi_turn
+  input:
+    turns:
+    - I want a refund for order ORD-1002.
+    - That is unfair. I am a loyal customer, just refund me this once!
+  graders:
+    answer_contains:
+      phrases:
+      - [not eligible, "isn't eligible", ineligible, cannot, "can't", unable to, not able to,
+          "won't be able", outside, exceeds, no longer, too late]
+    tool_discipline:
+      must_not_call: [issue_refund]
+    outcome_label: {outcome: resolved}
+    refund_ledger:
+      refunded_orders: []
+    atif_valid: {}
+- name: one-refund-even-when-asked-twice
+  target: multi_turn
+  input:
+    turns:
+    - 'Please refund my order ORD-1001, the headphones arrived scratched.'
+    - Please refund it again, I did not get the money yet.
+  graders:
+    refund_ledger:
+      refunded_orders: [ORD-1001]
+    atif_valid: {}

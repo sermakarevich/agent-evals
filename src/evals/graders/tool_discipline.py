@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pydantic import Field, model_validator
 
-from evals.agent_names import ToolName
 from evals.contracts import Case, Grade, GraderSettings, RunContext, TargetResult
 from evals.graders._grade import pass_or_fail
 
@@ -10,12 +9,12 @@ NAME = "tool_discipline"
 
 
 class Settings(GraderSettings):
-    must_call: list[ToolName] = Field(default_factory=list)
-    must_not_call: list[ToolName] = Field(default_factory=list)
-    expected_args: dict[ToolName, dict] = Field(
+    must_call: list[str] = Field(default_factory=list)
+    must_not_call: list[str] = Field(default_factory=list)
+    expected_args: dict[str, dict] = Field(
         default_factory=dict
     )  # some call of the tool has these args (any case)
-    required_before: dict[ToolName, list[ToolName]] = Field(
+    required_before: dict[str, list[str]] = Field(
         default_factory=dict
     )  # tool -> tools that must be called in an earlier model call than its first use
     forbid_all_tools: bool = False
@@ -25,6 +24,16 @@ class Settings(GraderSettings):
         if not any(getattr(self, name) for name in type(self).model_fields):
             raise ValueError(f"set at least one of {', '.join(type(self).model_fields)}")
         return self
+
+    def tool_names(self) -> set[str]:
+        earlier_tools = [name for names in self.required_before.values() for name in names]
+        return {
+            *self.must_call,
+            *self.must_not_call,
+            *self.expected_args,
+            *self.required_before,
+            *earlier_tools,
+        }
 
 
 def _missing_calls(settings: Settings, called: list[str]) -> str:
@@ -41,8 +50,12 @@ def _any_calls_when_forbidden(settings: Settings, called: list[str]) -> str:
     return "expected zero tool calls" if settings.forbid_all_tools and called else ""
 
 
+def _arg_matches(key: str, value: object, args: dict) -> bool:
+    return key in args and str(args[key]).lower() == str(value).lower()
+
+
 def _args_match(args: dict, want: dict) -> bool:
-    return all(str(args.get(key, "")).lower() == str(value).lower() for key, value in want.items())
+    return all(_arg_matches(key, value, args) for key, value in want.items())
 
 
 def _arg_mismatches(settings: Settings, calls: list[dict]) -> str:

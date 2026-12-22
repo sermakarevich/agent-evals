@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import pytest
 
-from evals.fake_model import ShopDeskFakeModel
+from evals.cases.selection import select_cases
+from evals.contracts import RunOptions
+from evals.discovery import DATASETS_DIR, discover, get_registry
+from evals.fake_models.shopdesk import ShopDeskFakeModel
 from evals.params import RunParams
-from evals.registry import Registry, get_registry
+from evals.registry import Registry
 from evals.settings import EvalConfig
 from evals.suite import new_session_id, run_suite
 
@@ -15,9 +18,7 @@ def _ignore_the_shells_prompt_version(monkeypatch):
 
 
 def fresh_registry() -> Registry:
-    registry = Registry()
-    registry.discover()
-    return registry
+    return discover(DATASETS_DIR)
 
 
 @pytest.fixture
@@ -29,23 +30,22 @@ def run_offline(tmp_path):
         registry: Registry | None = None,
         params: RunParams | None = None,
         tier: str = "fast",
-        cases: str | None = None,
+        cases: tuple[str, ...] | None = None,
         target: str | None = None,
         offline: bool = True,
     ):
+        used_registry = registry if registry is not None else get_registry()
         run_params = params if params is not None else RunParams(repeats=1)
+        options = RunOptions(dataset, tier=tier, offline=offline, cases=cases, target=target)
         return run_suite(
+            select_cases(options, used_registry),
             model if model is not None else ShopDeskFakeModel(),
-            registry=registry if registry is not None else get_registry(),
+            options=options,
+            registry=used_registry,
             eval_config=EvalConfig(),
             runs_dir=tmp_path,
             params=run_params.model_copy(update={"model": "fake-shopdesk"}),
-            dataset=dataset,
-            tier=tier,
-            offline=offline,
             session_id=new_session_id(),
-            cases=cases,
-            target=target,
         )
 
     return run
