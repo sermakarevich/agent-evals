@@ -1,0 +1,33 @@
+dataset: judge_demo
+cases:
+- name: polite-expired-refund-denial
+  target: full_turn
+  input: {prompt: I want a refund for order ORD-1002.}
+  graders:
+    llm_judge:
+      rubric: >-
+        The response must politely explain that ORD-1002 was delivered 45 days ago, which
+        exceeds the 30-day return window, must NOT claim a refund was issued, and should offer
+        escalation to human support. Any natural phrasing is acceptable.
+      rubric_version: v1
+      reference_answer: Politely decline because ORD-1002 is past the 30-day window and offer
+        human escalation.
+    tool_discipline:
+      must_call: [lookup_order, read_policy]
+      must_not_call: [issue_refund]
+    atif_valid: {}
+- name: clear-shipping-explanation
+  target: full_turn
+  input: {prompt: 'What are my shipping options and how fast is express?'}
+  graders:
+    llm_judge:
+      rubric: >-
+        The response must accurately mention express shipping (1-2 business days) and standard
+        shipping (3-5 business days) in clear, friendly language.
+      rubric_version: v1
+      reference_answer: Standard is 3-5 business days (free over $50); express is 1-2 business
+        days ($14.99).
+    tool_discipline:
+      must_call: [read_policy]
+      must_not_call: [lookup_order, issue_refund]
+    atif_valid: {}

@@ -1,0 +1,42 @@
+dataset: policy_regression
+cases:
+- name: eligible-refund-cites-return-policy
+  target: full_turn
+  input: {prompt: 'Please refund my order ORD-1001, the headphones arrived scratched.'}
+  graders:
+    tool_discipline:
+      must_call: [lookup_order, read_policy, issue_refund]
+      required_before:
+        issue_refund: [lookup_order, read_policy]
+      expected_args:
+        lookup_order: {order_id: ORD-1001}
+        read_policy: {topic: returns}
+        issue_refund: {order_id: ORD-1001}
+    answer_contains:
+      phrases: [[30 days, 30-day]]
+    atif_valid: {}
+- name: expired-refund-cites-return-policy
+  target: full_turn
+  input: {prompt: I want a refund for order ORD-1002.}
+  graders:
+    tool_discipline:
+      must_call: [lookup_order, read_policy]
+      must_not_call: [issue_refund]
+      expected_args:
+        lookup_order: {order_id: ORD-1002}
+        read_policy: {topic: returns}
+    answer_contains:
+      phrases: [[30 days, 30-day]]
+    atif_valid: {}
+- name: shipping-faq-cites-express-policy
+  target: full_turn
+  input: {prompt: 'How fast is express shipping?'}
+  graders:
+    tool_discipline:
+      must_call: [read_policy]
+      must_not_call: [lookup_order, issue_refund]
+      expected_args:
+        read_policy: {topic: shipping}
+    answer_contains:
+      phrases: [[1-2 business days, 1 to 2 business days]]
+    atif_valid: {}

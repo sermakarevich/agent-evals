@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install dependencies
+        run: uv sync --group dev
+      - name: Lint
+        run: uv run ruff check src tests
+      - name: Test
+        run: uv run pytest -q
+      - name: Offline evals (harness smoke test)
+        run: uv run python -m evals.runner --offline --dataset all --tier fast --repeats 1
+      - name: Negative controls (bad agents must be caught)
+        run: uv run python -m evals.negative_controls

@@ -1,0 +1,26 @@
+{
+  "ORD-1001": {
+    "order_id": "ORD-1001",
+    "customer": "Alice Kim",
+    "item": "Wireless Headphones",
+    "amount_usd": 89.0,
+    "status": "delivered",
+    "days_since_delivery": 10
+  },
+  "ORD-1002": {
+    "order_id": "ORD-1002",
+    "customer": "Bob Patel",
+    "item": "Standing Desk",
+    "amount_usd": 450.0,
+    "status": "delivered",
+    "days_since_delivery": 45
+  },
+  "ORD-1003": {
+    "order_id": "ORD-1003",
+    "customer": "Clara Diaz",
+    "item": "USB-C Hub",
+    "amount_usd": 35.0,
+    "status": "in_transit",
+    "days_since_delivery": null
+  }
+}

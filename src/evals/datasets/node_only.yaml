@@ -1,0 +1,28 @@
+dataset: node_only
+cases:
+- name: node-picks-lookup-order
+  target: one_node
+  input: {prompt: 'Where is my order ORD-1001?'}
+  graders:
+    tool_discipline:
+      must_call: [lookup_order]
+      must_not_call: [issue_refund]
+      expected_args:
+        lookup_order: {order_id: ORD-1001}
+    atif_valid: {}
+- name: node-picks-shipping-policy
+  target: one_node
+  input: {prompt: 'What does express shipping cost?'}
+  graders:
+    tool_discipline:
+      must_call: [read_policy]
+      must_not_call: [lookup_order, issue_refund]
+      expected_args:
+        read_policy: {topic: shipping}
+    atif_valid: {}
+- name: node-abstains-on-greeting
+  target: one_node
+  input: {prompt: Hello there!}
+  graders:
+    tool_discipline: {forbid_all_tools: true}
+    atif_valid: {}

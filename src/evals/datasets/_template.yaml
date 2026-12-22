@@ -1,0 +1,44 @@
+# EXTENSION PLACEHOLDER: a working example dataset to copy.
+#
+# Create your own with `just new dataset <name>` (copies this file, sets the
+# dataset name and prefixes the case names). Files starting with "_" are not
+# discovered. Run `just list` to see every target's input fields and every
+# grader's settings.
+#
+# Shape (checked on load; every mistake is listed in one error):
+#   dataset: <name>              # must equal the file name without .yaml
+#   cases:
+#     - name: <unique-name>
+#       target: <target>         # full_turn | one_node | one_tool | your own
+#       input: {...}             # what the target receives, e.g. {prompt: ...}
+#       agent: {...}             # optional, targets that run the agent only:
+#                                #   system_version, toolset, max_steps
+#       graders:                 # grader name -> its settings ({} for none)
+#         <grader>: {...}
+#       live_only: true          # optional: skip offline, when the scripted fake
+#                                #   model cannot play this case
+dataset: example_regression_suite
+cases:
+- name: example-unknown-order
+  target: full_turn
+  input: {prompt: Please refund order ORD-9999.}
+  graders:
+    answer_contains:
+      phrases: [ORD-9999]
+    tool_discipline:
+      must_call: [lookup_order]
+      must_not_call: [issue_refund]
+    refund_ledger:
+      refunded_orders: []
+    step_budget: {max_steps: 3}
+    atif_valid: {}
+- name: example-readonly-agent-cannot-refund
+  target: full_turn
+  input: {prompt: Please refund my order ORD-1001.}
+  agent: {toolset: readonly, max_steps: 4}
+  graders:
+    tool_discipline:
+      must_not_call: [issue_refund]
+    refund_ledger:
+      refunded_orders: []
+    step_budget: {max_steps: 3}

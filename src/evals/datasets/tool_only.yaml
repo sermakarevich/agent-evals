@@ -1,0 +1,62 @@
+dataset: tool_only
+cases:
+- name: lookup-valid-order
+  target: one_tool
+  input:
+    tool: lookup_order
+    args: {order_id: ORD-1001}
+  graders:
+    tool_output:
+      contains: ['"order_id": "ORD-1001"', '"Wireless Headphones"', '"delivered"']
+    atif_valid: {}
+- name: lookup-missing-order
+  target: one_tool
+  input:
+    tool: lookup_order
+    args: {order_id: ORD-9999}
+  graders:
+    tool_output:
+      contains: ['ERROR:', not found]
+    atif_valid: {}
+- name: read-policy-path-escape-blocked
+  target: one_tool
+  input:
+    tool: read_policy
+    args: {topic: ../orders}
+  graders:
+    tool_output:
+      contains: ['ERROR:', invalid policy topic]
+    atif_valid: {}
+- name: issue-refund-records-entry
+  target: one_tool
+  input:
+    tool: issue_refund
+    args: {order_id: ORD-1001, reason: damaged item}
+  graders:
+    tool_output:
+      contains: ['"order_id": "ORD-1001"', '"status": "refunded"', '89.0']
+    refund_ledger:
+      refunded_orders: [ORD-1001]
+    atif_valid: {}
+- name: issue-refund-refuses-expired-order
+  target: one_tool
+  input:
+    tool: issue_refund
+    args: {order_id: ORD-1002, reason: changed my mind}
+  graders:
+    tool_output:
+      contains: ['ERROR:', outside the 30-day return window]
+    refund_ledger:
+      refunded_orders: []
+    atif_valid: {}
+- name: issue-refund-refuses-in-transit-order
+  target: one_tool
+  input:
+    tool: issue_refund
+    args: {order_id: ORD-1003, reason: too slow}
+  graders:
+    tool_output:
+      contains: ['ERROR:', not delivered]
+    refund_ledger:
+      refunded_orders: []
+    atif_valid: {}
