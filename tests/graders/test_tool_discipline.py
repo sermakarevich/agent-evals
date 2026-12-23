@@ -4,17 +4,25 @@ from __future__ import annotations
 
 import pytest
 
-from evals.contracts import Case, TargetResult
+from agent.settings import AgentConfig
+from evals.contracts import Case, TargetResult, ToolCall
 from evals.graders import tool_discipline
 from evals.params import RunParams, build_context
 from evals.settings import EvalConfig
 
 CASE = Case(name="c", target="full_turn", graders={"tool_discipline": {"must_call": ["x"]}})
-CTX = build_context(None, session_id="s", params=RunParams(), eval_config=EvalConfig())
+CTX = build_context(
+    None,
+    session_id="s",
+    params=RunParams(),
+    eval_config=EvalConfig(),
+    agent_config=AgentConfig(),
+    judge_client=None,
+)
 
 
 def _grade(called_with: dict, expected: dict):
-    call = {"name": "issue_refund", "args": called_with, "model_call": 1}
+    call = ToolCall(name="issue_refund", args=called_with, model_call=1)
     result = TargetResult(answer="", tool_calls=[call], model_calls=1, trajectory={})
     settings = tool_discipline.Settings(expected_args={"issue_refund": expected})
     return tool_discipline.grade(settings, CASE, result, CTX)

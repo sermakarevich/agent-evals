@@ -11,7 +11,14 @@ import pytest
 import yaml
 from conftest import fresh_registry
 
-from evals.contracts import Case, GraderPlugin, GraderSettings, TargetInput, TargetResult
+from evals.contracts import (
+    Case,
+    GraderPlugin,
+    GraderSettings,
+    TargetInput,
+    TargetResult,
+    ToolCall,
+)
 from evals.discovery import discover, get_registry
 from evals.registry import Registry, grader_from_module, target_from_module
 
@@ -85,6 +92,7 @@ def test_graders_may_name_the_tools_of_a_target_with_its_own_tools(run_offline):
         Input=TargetInput,
         USES_AGENT_SETTINGS=False,
         TOOLS=("web_search",),
+        USES_MODEL=True,
         invoke=_searches_the_web,
     )
     reg.register_target(target_from_module(module))
@@ -105,7 +113,7 @@ def test_graders_may_name_the_tools_of_a_target_with_its_own_tools(run_offline):
 
 
 def _searches_the_web(case_input, ctx) -> TargetResult:
-    call = {"name": "web_search", "args": {}, "model_call": 1}
+    call = ToolCall(name="web_search", args={}, model_call=1)
     return TargetResult(answer="found", tool_calls=[call], model_calls=1, trajectory={})
 
 
@@ -192,17 +200,33 @@ def _module(name: str, **attributes) -> ModuleType:
     return module
 
 
-def test_grader_module_must_define_name_settings_and_grade():
+def test_grader_module_must_define_name_settings_grade_and_uses_judge():
     module = _module("bare_module", NAME="bare")
-    with pytest.raises(ValueError, match=r"bare_module must define \['Settings', 'grade'\]"):
+    with pytest.raises(
+        ValueError, match=r"bare_module must define \['Settings', 'grade', 'USES_JUDGE'\]"
+    ):
         grader_from_module(module)
+
+
+def test_target_module_must_define_tools_and_uses_model():
+    module = _module(
+        "bare_target",
+        NAME="bare",
+        Input=TargetInput,
+        USES_AGENT_SETTINGS=False,
+        invoke=lambda case_input, ctx: None,
+    )
+    with pytest.raises(
+        ValueError, match=r"bare_target must define \['TOOLS', 'USES_MODEL'\]"
+    ):
+        target_from_module(module)
 
 
 def test_grader_settings_must_be_a_grader_settings_model():
-    module = _module("m", NAME="x", Settings=dict, grade=print)
+    module = _module("m", NAME="x", Settings=dict, grade=print, USES_JUDGE=False)
     with pytest.raises(ValueError, match="must subclass GraderSettings"):
         grader_from_module(module)
-    assert GraderPlugin("ok", GraderSettings, print).settings is GraderSettings
+    assert GraderPlugin("ok", GraderSettings, print, uses_judge=False).settings is GraderSettings
 
 
 def _registry_of_files(tmp_path, documents: dict[str, dict]) -> Registry:

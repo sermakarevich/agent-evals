@@ -4,10 +4,11 @@ from evals.contracts import Case, Grade, GraderSettings, RunContext, TargetResul
 from evals.graders._grade import pass_or_fail
 
 NAME = "refund_ledger"
+USES_JUDGE = False
 
 
 class Settings(GraderSettings):
-    refunded_orders: list[str]  # exactly these orders were refunded; [] means none
+    refunded_orders: list[str]
 
 
 def _refunded_order_ids(result: TargetResult) -> list[str]:

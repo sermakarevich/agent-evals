@@ -4,7 +4,7 @@ set dotenv-load := true
 setup:
 	uv sync --group dev
 
-# Inspect all auto-discovered datasets, targets, graders, and default params
+# Inspect all auto-discovered datasets, targets, graders, checks, and default params
 list:
 	uv run python -m evals.runner --list
 
@@ -24,9 +24,13 @@ eval-offline:
 eval:
 	uv run python -m evals.runner --dataset all
 
-# Compare prompt v2 against the same end-to-end dataset
+# Run prompt v2 on the same end-to-end dataset; diff its run against a v1 run with `just compare <v1-session> <v2-session>`
 eval-v2:
 	uv run python -m evals.runner --dataset end_to_end --set agent.system_version=v2
+
+# Diff two runs' results.json case by case (session folder name under runs/, or a path); exits 1 on any regression
+compare baseline candidate:
+	uv run python -m evals.reporting.compare {{quote(baseline)}} {{quote(candidate)}}
 
 # Run the LLM-as-judge dataset with an explicit judge model (fails loudly without an API key)
 eval-judge judge_model:
@@ -40,7 +44,7 @@ eval-negative:
 show-run session="latest":
 	uv run python -m rich.markdown "$(if [ {{quote(session)}} = latest ]; then ls -td runs/suite-*/ | head -1; else echo runs/{{quote(session)}}/; fi)summary.md"
 
-# Create a new grader, target or dataset from its template, e.g. `just new grader latency_budget`
+# Create a new grader, target, check or dataset from its template, e.g. `just new grader latency_budget`
 new kind name:
 	uv run python -m evals.scaffold {{quote(kind)}} {{quote(name)}}
 

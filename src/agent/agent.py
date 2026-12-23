@@ -121,7 +121,7 @@ def run(
 ) -> AgentRun:
     ledger: RefundLedger = []
     started_at = time.monotonic()
-    tools = resolve_tools(toolset, shop, ledger)
+    tools = resolve_tools(toolset, shop, ledger, config.return_window_days)
     graph = build_graph(model, load_prompt("system", system_version), tools, max_steps)
     recursion_limit = _recursion_limit_for_max_steps(max_steps, config)
     messages = _messages_of_conversation(graph, turns, recursion_limit)

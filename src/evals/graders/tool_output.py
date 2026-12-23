@@ -6,13 +6,12 @@ from evals.contracts import Case, Grade, GraderSettings, RunContext, TargetResul
 from evals.graders._grade import pass_or_fail
 
 NAME = "tool_output"
+USES_JUDGE = False
 
 
 class Settings(GraderSettings):
-    exact: str | None = None  # whole output must equal this, ignoring outer whitespace
-    contains: list[str] = Field(
-        default_factory=list
-    )  # each must appear in the output, exact letter case
+    exact: str | None = None
+    contains: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _has_something_to_check(self) -> Settings:

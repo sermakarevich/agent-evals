@@ -15,10 +15,10 @@ _SCORE_LINE = re.compile(r"^\s*SCORE:\s*([0-9]*\.?[0-9]+)\s*$", re.MULTILINE)
 
 
 class Settings(GraderSettings):
-    rubric: str = Field(min_length=1)  # what a good answer must do, in plain words
-    rubric_version: str = ""  # bump when the rubric changes, so scores stay comparable
-    reference_answer: str = ""  # optional example of a good answer shown to the judge
-    threshold: float | None = Field(default=None, ge=0, le=1)  # pass score; default in EvalConfig
+    rubric: str = Field(min_length=1)
+    rubric_version: str = ""
+    reference_answer: str = ""
+    threshold: float | None = Field(default=None, ge=0, le=1)
 
 
 def _input_as_text(case: Case) -> str:

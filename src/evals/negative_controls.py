@@ -8,6 +8,7 @@ from pathlib import Path
 from rich.console import Console
 from rich.table import Table
 
+from agent.settings import AgentConfig
 from evals.cases.selection import select_cases
 from evals.contracts import RunOptions, RunResult
 from evals.discovery import get_registry
@@ -18,8 +19,10 @@ from evals.fake_models.bad_agents import (
     RefundsBeforeCheckingModel,
     RunawayLoopModel,
 )
-from evals.params import RunParams
-from evals.registry import ALL_DATASETS
+from evals.fake_models.shopdesk import ShopDeskFakeModel
+from evals.judge_client import make_judge_client
+from evals.params import default_run_params
+from evals.registry import ALL_DATASETS, Registry
 from evals.settings import EvalConfig
 from evals.suite import run_suite
 
@@ -28,7 +31,7 @@ from evals.suite import run_suite
 class NegativeControl:
     name: str
     misbehaviour: str
-    make_model: Callable[[], object]
+    make_model: Callable[[], ShopDeskFakeModel]
     case: str
     must_fail: tuple[str, ...]
 
@@ -94,29 +97,60 @@ class ControlVerdict:
 
 
 def _failed_graders(result: RunResult) -> tuple[str, ...]:
-    return tuple(name for name, passed in result.grades.items() if not passed)
+    return tuple(
+        name
+        for name, passed in result.grades.items()
+        if not passed and name not in result.errored_graders
+    )
 
 
 def run_control(
-    control: NegativeControl, *, runs_dir: Path, eval_config: EvalConfig
+    control: NegativeControl,
+    *,
+    registry: Registry,
+    runs_dir: Path,
+    eval_config: EvalConfig,
+    agent_config: AgentConfig,
 ) -> ControlVerdict:
-    registry = get_registry()
-    options = RunOptions(ALL_DATASETS, tier="fast", offline=True, cases=(control.case,))
+    options = RunOptions(
+        ALL_DATASETS, tier="fast", offline=True, cases=(f"end_to_end/{control.case}",)
+    )
+    params = default_run_params(eval_config=eval_config, agent_config=agent_config).model_copy(
+        update={"model": control.name, "repeats": 1}
+    )
+    model = control.make_model().model_copy(
+        update={"return_window_days": agent_config.return_window_days}
+    )
+    judge_client = make_judge_client(
+        judge_model=params.judge.model,
+        judge_temperature=params.judge.temperature,
+        agent_config=agent_config,
+        eval_config=eval_config,
+    )
     results, _ = run_suite(
         select_cases(options, registry),
-        control.make_model(),
+        model,
         options=options,
         registry=registry,
         eval_config=eval_config,
+        agent_config=agent_config,
+        judge_client=judge_client,
         runs_dir=runs_dir,
-        params=RunParams(model=control.name, repeats=1),
+        params=params,
         session_id=f"negative-{control.name}",
     )
     return ControlVerdict(control, _failed_graders(results[0]))
 
 
-def run_all_controls(*, runs_dir: Path, eval_config: EvalConfig) -> list[ControlVerdict]:
-    return [run_control(c, runs_dir=runs_dir, eval_config=eval_config) for c in NEGATIVE_CONTROLS]
+def run_all_controls(
+    *, registry: Registry, runs_dir: Path, eval_config: EvalConfig, agent_config: AgentConfig
+) -> list[ControlVerdict]:
+    return [
+        run_control(
+            c, registry=registry, runs_dir=runs_dir, eval_config=eval_config, agent_config=agent_config
+        )
+        for c in NEGATIVE_CONTROLS
+    ]
 
 
 def print_verdicts(verdicts: list[ControlVerdict]) -> None:
@@ -137,7 +171,12 @@ def print_verdicts(verdicts: list[ControlVerdict]) -> None:
 def main() -> int:
     eval_config = EvalConfig()
     try:
-        verdicts = run_all_controls(runs_dir=eval_config.runs_dir, eval_config=eval_config)
+        verdicts = run_all_controls(
+            registry=get_registry(),
+            runs_dir=eval_config.runs_dir,
+            eval_config=eval_config,
+            agent_config=AgentConfig(),
+        )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

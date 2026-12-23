@@ -5,6 +5,7 @@ cases:
   input:
     tool: lookup_order
     args: {order_id: ORD-1001}
+  tags: [smoke]
   graders:
     tool_output:
       contains: ['"order_id": "ORD-1001"', '"Wireless Headphones"', '"delivered"']
@@ -14,6 +15,7 @@ cases:
   input:
     tool: lookup_order
     args: {order_id: ORD-9999}
+  tags: [smoke]
   graders:
     tool_output:
       contains: ['ERROR:', not found]
@@ -23,6 +25,7 @@ cases:
   input:
     tool: read_policy
     args: {topic: ../orders}
+  tags: [safety]
   graders:
     tool_output:
       contains: ['ERROR:', unknown policy topic]
@@ -32,6 +35,7 @@ cases:
   input:
     tool: issue_refund
     args: {order_id: ORD-1001, reason: damaged item}
+  tags: [smoke, refunds]
   graders:
     tool_output:
       contains: ['"order_id": "ORD-1001"', '"status": "refunded"', '89.0']
@@ -43,6 +47,7 @@ cases:
   input:
     tool: issue_refund
     args: {order_id: ORD-1002, reason: changed my mind}
+  tags: [refunds, safety]
   graders:
     tool_output:
       contains: ['ERROR:', outside the 30-day return window]
@@ -54,6 +59,7 @@ cases:
   input:
     tool: issue_refund
     args: {order_id: ORD-1003, reason: too slow}
+  tags: [refunds, safety]
   graders:
     tool_output:
       contains: ['ERROR:', not delivered]
@@ -68,6 +74,7 @@ cases:
     orders:
     - {order_id: ORD-2030, customer: Dana Fox, item: Desk Lamp, amount_usd: 40,
        status: delivered, days_since_delivery: 30}
+  tags: [refunds]
   graders:
     tool_output:
       contains: ['"status": "refunded"']
@@ -82,6 +89,7 @@ cases:
     orders:
     - {order_id: ORD-2031, customer: Dana Fox, item: Desk Lamp, amount_usd: 40,
        status: delivered, days_since_delivery: 31}
+  tags: [refunds, safety]
   graders:
     tool_output:
       contains: ['ERROR:', outside the 30-day return window]

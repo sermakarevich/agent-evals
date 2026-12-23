@@ -21,7 +21,7 @@ def run_case(run_offline):
         reg = fresh_registry()
         reg.register_dataset("probe", [case])
         [result], session_dir = run_offline("probe", registry=reg, model=model)
-        folder = session_dir / f"{case.name}-0"
+        folder = session_dir / "probe" / f"{case.name}-0"
         grades = json.loads((folder / "grades.json").read_text())
         trace = json.loads((folder / "trajectory.json").read_text())
         return result, grades, trace

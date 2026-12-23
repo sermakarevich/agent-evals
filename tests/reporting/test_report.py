@@ -65,6 +65,25 @@ def test_totals_count_runs_and_steady_cases_separately():
     ]
 
 
+def test_the_same_case_name_in_two_datasets_stays_two_cases():
+    runs = [
+        _run("shared", 0, dataset="one"),
+        _run("shared", 0, dataset="two"),
+        _run("shared", 1, {"tool_discipline": "nope"}, dataset="two"),
+    ]
+    grouped = runs_by_case(runs, "every_repeat")
+    assert [(case.dataset, case.case, case.label) for case in grouped] == [
+        ("one", "shared", "one/shared"),
+        ("two", "shared", "two/shared"),
+    ]
+    assert [case.passed for case in grouped] == [True, False]
+    assert failure_lines(runs) == ["two/shared #1 tool_discipline: nope"]
+    rows = {case.label: case_row(case, 40) for case in grouped}
+    assert rows["one/shared"][0] == "one/shared"
+    assert rows["two/shared"][0] == "two/shared"
+    assert "cases passed on every repeat: 1/2" in totals_lines(runs, "every_repeat")
+
+
 def test_majority_rule_accepts_a_case_that_passes_most_repeats():
     passed = {case.case: case.passed for case in runs_by_case(RESULTS, "majority")}
     assert passed == {"flaky": True, "steady": True, "crashy": False, "judged": False}

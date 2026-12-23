@@ -9,13 +9,13 @@ from evals.graders._grade import pass_or_fail
 from evals.graders._plain_text import with_plain_punctuation
 
 NAME = "answer_contains"
+USES_JUDGE = False
 
 Phrase = Annotated[str, Field(min_length=1)]
 AnyOfPhrases = Annotated[list[Phrase], Field(min_length=1)]
 
 
 class Settings(GraderSettings):
-    # each must appear in the answer, any letter case; a nested list means "any one of these"
     phrases: list[Phrase | AnyOfPhrases] = Field(min_length=1)
 
 

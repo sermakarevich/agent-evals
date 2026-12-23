@@ -2,12 +2,20 @@ from __future__ import annotations
 
 from types import ModuleType
 
-from agent.tools import TOOLSETS
-from evals.contracts import Case, GraderPlugin, GraderSettings, TargetInput, TargetPlugin
+from evals.contracts import (
+    Case,
+    CheckPlugin,
+    CheckSettings,
+    GraderPlugin,
+    GraderSettings,
+    TargetInput,
+    TargetPlugin,
+)
 
 ALL_DATASETS = "all"
-_GRADER_ATTRIBUTES = ("NAME", "Settings", "grade")
-_TARGET_ATTRIBUTES = ("NAME", "Input", "USES_AGENT_SETTINGS", "invoke")
+_GRADER_ATTRIBUTES = ("NAME", "Settings", "grade", "USES_JUDGE")
+_CHECK_ATTRIBUTES = ("NAME", "Settings", "check")
+_TARGET_ATTRIBUTES = ("NAME", "Input", "USES_AGENT_SETTINGS", "TOOLS", "USES_MODEL", "invoke")
 
 
 def _reject_duplicate(kind: str, name: str, registered: dict) -> None:
@@ -28,7 +36,7 @@ def _reject_module_missing(module: ModuleType, attributes: tuple[str, ...]) -> N
 
 def _reject_wrong_model(owner: str, model: object, base: type) -> None:
     if not (isinstance(model, type) and issubclass(model, base)):
-        raise ValueError(f"{owner} must subclass {base.__name__}")  # noqa: TRY004 — shown to the user as a setup error
+        raise ValueError(f"{owner} must subclass {base.__name__}")  # noqa: TRY004
 
 
 def grader_from_module(module: ModuleType) -> GraderPlugin:
@@ -38,8 +46,14 @@ def grader_from_module(module: ModuleType) -> GraderPlugin:
         name=module.NAME,
         settings=module.Settings,
         grade=module.grade,
-        uses_judge=getattr(module, "USES_JUDGE", False),
+        uses_judge=module.USES_JUDGE,
     )
+
+
+def check_from_module(module: ModuleType) -> CheckPlugin:
+    _reject_module_missing(module, _CHECK_ATTRIBUTES)
+    _reject_wrong_model(f"{module.__name__}.Settings", module.Settings, CheckSettings)
+    return CheckPlugin(name=module.NAME, settings=module.Settings, check=module.check)
 
 
 def target_from_module(module: ModuleType) -> TargetPlugin:
@@ -50,8 +64,8 @@ def target_from_module(module: ModuleType) -> TargetPlugin:
         input=module.Input,
         uses_agent_settings=module.USES_AGENT_SETTINGS,
         invoke=module.invoke,
-        tools=tuple(getattr(module, "TOOLS", TOOLSETS["full"])),
-        uses_model=getattr(module, "USES_MODEL", True),
+        tools=tuple(module.TOOLS),
+        uses_model=module.USES_MODEL,
     )
 
 
@@ -60,7 +74,8 @@ class Registry:
         self.targets: dict[str, TargetPlugin] = {}
         self.datasets: dict[str, list[Case]] = {}
         self.graders: dict[str, GraderPlugin] = {}
-        self.broken_datasets: dict[str, str] = {}  # file name -> why it could not be loaded
+        self.checks: dict[str, CheckPlugin] = {}
+        self.broken_datasets: dict[str, str] = {}
 
     def register_target(self, target: TargetPlugin) -> None:
         _reject_duplicate("target", target.name, self.targets)
@@ -70,6 +85,10 @@ class Registry:
         _reject_duplicate("grader", grader.name, self.graders)
         self.graders[grader.name] = grader
 
+    def register_check(self, check: CheckPlugin) -> None:
+        _reject_duplicate("check", check.name, self.checks)
+        self.checks[check.name] = check
+
     def register_dataset(self, name: str, cases: list[Case]) -> None:
         _reject_reserved_dataset_name(name)
         _reject_duplicate("dataset", name, self.datasets)
@@ -77,3 +96,9 @@ class Registry:
 
     def all_cases(self) -> list[Case]:
         return [case for name in sorted(self.datasets) for case in self.datasets[name]]
+
+    def dataset_of(self, case: Case) -> str:
+        for name in sorted(self.datasets):
+            if any(registered is case for registered in self.datasets[name]):
+                return name
+        return ""

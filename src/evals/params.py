@@ -50,7 +50,7 @@ class AgentSettings(StrictModel):
     temperature: float = Field(default_factory=_default_temperature, ge=0)
 
 
-class AgentOverrides(StrictModel):  # what one case may change; the rest is shared by the run
+class AgentOverrides(StrictModel):
     system_version: SystemVersion | None = None
     toolset: Toolset | None = None
     max_steps: PositiveInt | None = None
@@ -68,6 +68,7 @@ class RunParams(StrictModel):
     judge: JudgeSettings = Field(default_factory=JudgeSettings)
     repeats: PositiveInt = Field(default_factory=_default_repeats)
     pass_rule: PassRule = Field(default_factory=_default_pass_rule)
+    checks: dict[str, dict] = Field(default_factory=dict)
 
 
 def deep_merge(base: dict, over: dict) -> dict:
@@ -119,15 +120,36 @@ def _override_layers(
     return layers
 
 
-def resolve_params(params_json: str | None, params_file: str | None, sets: list[str]) -> RunParams:
-    merged: dict = {}
+def default_run_params(*, eval_config: EvalConfig, agent_config: AgentConfig) -> RunParams:
+    return RunParams(
+        agent=AgentSettings(
+            system_version=default_version(agent_config.default_prompt_version),
+            toolset=agent_config.default_toolset,
+            max_steps=agent_config.max_steps,
+            temperature=agent_config.temperature,
+        ),
+        judge=JudgeSettings(temperature=eval_config.default_judge_temperature),
+        repeats=eval_config.default_repeats,
+        pass_rule=eval_config.default_pass_rule,
+    )
+
+
+def resolve_params(
+    params_json: str | None,
+    params_file: str | None,
+    sets: list[str],
+    *,
+    eval_config: EvalConfig,
+    agent_config: AgentConfig,
+) -> RunParams:
+    merged = default_run_params(eval_config=eval_config, agent_config=agent_config).model_dump()
     for layer in _override_layers(params_json, params_file, sets):
         merged = deep_merge(merged, layer)
     return RunParams.model_validate(merged)
 
 
-def agent_config_for(params: RunParams) -> AgentConfig:
-    return AgentConfig(temperature=params.agent.temperature)
+def agent_config_for(params: RunParams, agent_config: AgentConfig) -> AgentConfig:
+    return replace(agent_config, temperature=params.agent.temperature)
 
 
 def build_context(
@@ -136,8 +158,10 @@ def build_context(
     session_id: str,
     params: RunParams,
     eval_config: EvalConfig,
+    agent_config: AgentConfig,
+    judge_client: object | None,
 ) -> RunContext:
-    agent_config = agent_config_for(params)
+    resolved_agent_config = agent_config_for(params, agent_config)
     return RunContext(
         model=model,
         model_name=params.model,
@@ -147,9 +171,10 @@ def build_context(
         session_id=session_id,
         judge_model=params.judge.model,
         judge_temperature=params.judge.temperature,
-        agent_config=agent_config,
+        agent_config=resolved_agent_config,
         eval_config=eval_config,
-        shop=load_shop_data(agent_config.data_dir),
+        shop=load_shop_data(resolved_agent_config.data_dir),
+        judge_client=judge_client,
     )
 
 

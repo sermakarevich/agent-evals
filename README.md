@@ -11,6 +11,7 @@ just list           # every target's input fields, every grader's settings, ever
 just eval-offline   # harness smoke test: all rule-graded evals on the scripted fake model
 just eval-negative  # negative controls: deliberately bad agents must be caught
 just show-run       # read the newest run's summary.md in the terminal
+just compare <baseline-session> <candidate-session>  # diff two runs' results.json (exits 1 on a regression)
 ```
 
 New here? [docs/concepts.md](docs/concepts.md) explains the flow (case → target →
@@ -39,7 +40,7 @@ For live runs with an LLM:
 cp .env.example .env   # set OPENCODE_API_KEY (or OPENAI_API_KEY)
 just run               # single prompt through the agent, no eval cases (`--once`)
 just eval              # live suite (3 repeats per case)
-just eval-v2           # compare prompt v2 on the same end-to-end cases
+just eval-v2           # prompt v2 on the same end-to-end cases; `just compare <v1-session> <v2-session>` diffs the two runs
 just eval-judge <judge-model>  # LLM-as-judge rubric cases (tier=full)
 ```
 
@@ -49,11 +50,11 @@ The console shows one row per case, with repeats folded together, then the reaso
 every failure:
 
 ```
-│ case                       │ result   │ model calls │ answer / error                  │
-│ eligible-refund            │ FAIL 2/3 │ 2-4         │ I could not finish within ...   │
-│ expired-refund-denied      │ PASS 3/3 │ 3           │ Order ORD-1002 was delivered... │
+│ case                             │ result   │ model calls │ answer / error                │
+│ end_to_end/eligible-refund       │ FAIL 2/3 │ 2-4         │ I could not finish within ... │
+│ end_to_end/expired-refund-denied │ PASS 3/3 │ 3           │ Order ORD-1002 was delivered...│
 failures:
-  eligible-refund #1 tool_discipline: missing required tools ['issue_refund'] (called [...])
+  end_to_end/eligible-refund #1 tool_discipline: missing required tools ['issue_refund'] (called [...])
 runs passed: 8/9 (89%)
 cases passed on every repeat: 2/3
 ATIF trajectories: 9/9 valid in runs/suite-1a2b3c4d
@@ -65,7 +66,17 @@ the failing repeat, and the `failures:` lines say which grader failed and why. B
 a case passes only if every repeat passes. To accept a case that passes most of its
 repeats, add `--set pass_rule=majority`; `2/3` is then a `PASS`.
 `just show-run [session]` prints the same in more detail (tools, timing, full table,
-params) from `runs/<session>/summary.md`.
+params) from `runs/<session>/summary.md`. Configured suite checks (see below) print under
+`suite checks:` and fail the run when they fail. Every run also writes a machine-readable
+`results.json` next to `summary.md`, so two runs can be diffed case by case:
+
+```bash
+just compare suite-baseline suite-candidate   # REGRESSION / IMPROVED / ADDED / REMOVED / UNCHANGED per <dataset>/<case>
+```
+
+`just compare` exits `1` when any case regressed (PASS → FAIL), `0` otherwise, and `2` when a
+run folder is missing or has no valid `results.json`. Session folder names under `runs/` and
+explicit paths both work.
 
 ## Checks on every change
 
@@ -79,15 +90,19 @@ just ci
 
 ## Layout
 
+Layering is one-way downward: `evals` imports down from `agent` (targets, graders,
+fake models and params all reach agent modules), and `agent` never imports `evals` —
+enforced by [tests/agent/test_boundaries.py](tests/agent/test_boundaries.py).
+
 <table>
-<tr><th>evals (harness — zero product logic)</th><th>agent (product — zero eval imports)</th></tr>
+<tr><th>evals (harness, imports downward from agent)</th><th>agent (product, never imports evals)</th></tr>
 <tr><td valign="top"><pre>
 src/evals/
 ├── runner.py             # command line
 ├── negative_controls.py  # bad agents must fail named graders
-├── scaffold.py           # `just new grader|target|dataset`
+├── scaffold.py           # `just new grader|target|check|dataset`
 ├── suite.py              # runs cases, grades, saves results
-├── discovery.py          # finds targets, graders, datasets
+├── discovery.py          # finds targets, graders, checks, datasets
 ├── registry.py           # what was found, by name
 ├── params.py             # run params + per-case agent overrides
 ├── contracts.py          # Case, TargetResult, Grade, plugin shapes
@@ -108,14 +123,6 @@ src/evals/
 │   ├── _scripted_call.py # a tool call made by the harness
 │   ├── _shop.py          # a case's own `orders:`
 │   └── _template.py      # working template: new target
-├── datasets/             # cases (YAML)
-│   ├── end_to_end.yaml
-│   ├── multi_turn.yaml
-│   ├── node_only.yaml
-│   ├── tool_only.yaml
-│   ├── policy_regression.yaml
-│   ├── judge_demo.yaml
-│   └── _template.yaml    # working template: new dataset
 ├── graders/              # checks
 │   ├── answer_contains.py
 │   ├── exact_match.py
@@ -129,11 +136,15 @@ src/evals/
 │   ├── _grade.py         # pass_or_fail helper
 │   ├── _plain_text.py    # curly quotes, long dashes → plain
 │   └── _template.py      # working template: new grader
+├── checks/               # suite-level rules over a whole finished run
+│   ├── min_pass_rate.py  # overall case pass rate >= min_rate
+│   └── _template.py      # working template: new check
 ├── reporting/            # after a run
 │   ├── artifacts.py      # runs/&lt;session&gt;/ files
 │   ├── rows.py           # repeats per case, failure lines
 │   ├── console.py        # console table, trace check
 │   ├── summary.py        # runs/&lt;session&gt;/summary.md
+│   ├── compare.py        # diff two runs' results.json (`just compare`)
 │   └── listing.py        # `--list` output
 └── fake_models/          # scripted stand-ins for the LLM
     ├── shopdesk.py       # follows the rules
@@ -162,6 +173,16 @@ src/agent/
 data/
 ├── orders.json           # the shop's orders
 └── policies/*.md
+
+datasets/                 # cases (YAML, pure data, at the repo root)
+├── end_to_end.yaml
+├── multi_turn.yaml
+├── node_only.yaml
+├── tool_only.yaml
+├── policy_regression.yaml
+├── judge_demo.yaml
+├── sub/                  # optional subfolders: dataset name is `sub/<file>`
+└── _template.yaml        # working template: new dataset
 </pre></td></tr>
 </table>
 
@@ -178,14 +199,16 @@ data/
 | Toolsets / limits | `tools.py`, `agent.py`, `params.py` | `full_turn` / `one_node` | 1 / full | behaviour under `full`, `readonly`, `none`; `max_steps` caps model calls (the last call gets no tools) | `tool_discipline`, `step_budget` |
 | Trajectory schema | `trace/` | all | — | ATIF-v1.8 fields and types, step IDs, call↔observation linkage | `atif_valid` |
 | Answer quality | `graders/llm_judge.py` | `full_turn` | full + 1 judge | rubric score for paraphrase / tone (`--tier full`) | `llm_judge` |
+| Whole-run gates | `checks/min_pass_rate.py` | suite | — | overall case pass rate ≥ `checks.min_pass_rate.min_rate` | suite checks in `results.json` / `summary.md` |
 | The graders themselves | `fake_models/bad_agents.py` | `full_turn` | full run | each bad agent fails the graders meant to catch it | negative controls |
 
 ## How to add a new eval (zero harness edits)
 
 ```bash
-just new dataset regressions    # src/evals/datasets/regressions.yaml
+just new dataset regressions    # datasets/regressions.yaml
 just new grader latency_budget  # src/evals/graders/latency_budget.py
 just new target angry_customer  # src/evals/targets/angry_customer.py
+just new check no_errors        # src/evals/checks/no_errors.py (suite-level rule, not per case)
 ```
 
 Each command copies a working template under the new name. A case keeps each kind of
@@ -196,6 +219,7 @@ setting in one place:
   target: full_turn
   input: {prompt: Please refund order ORD-1001.}   # what the target receives
   agent: {toolset: readonly, max_steps: 4}          # optional per-case agent settings
+  tags: [smoke, refunds]                            # optional labels for `--tag`
   graders:                                          # grader name -> its settings
     tool_discipline: {must_not_call: [issue_refund]}
     refund_ledger: {refunded_orders: []}
@@ -221,11 +245,31 @@ shop's shared `data/orders.json`:
 If the scripted fake model cannot play a case, add `live_only: true` to it: offline runs
 then skip it and say so.
 
+Cases can carry free-form `tags:` (for example `smoke`, `refunds`, `shipping`, `safety`,
+`multi_turn`) and a free-form `metadata:` mapping. Filter a run by tag with `--tag`: the flag
+is repeatable and accepts comma-separated values, and a case runs when it has **any** of the
+requested tags:
+
+```bash
+uv run python -m evals.runner --offline --dataset all --tier fast --tag smoke --repeats 1
+uv run python -m evals.runner --offline --dataset end_to_end --tag refunds,shipping --repeats 1
+```
+
+Datasets are pure-data YAML in the top-level `datasets/` folder (next to `data/`), never in
+`src/evals/`. Discovery is recursive there and in `graders/`, `targets/` and `checks/`: put a dataset at
+`datasets/sub/file.yaml` and its name is `sub/file` (the `dataset:` line must match); group
+graders or targets in subject subfolders the same way. Any folder or file whose name starts
+with `_` is skipped, and subpackages themselves are never imported as plugins, only their
+leaf modules. Case identity is scoped by dataset, so two datasets may reuse a case name:
+artifacts land in `runs/<session>/<dataset>/<case>-<repeat>/`, the console shows
+`<dataset>/<case>`, and `--cases` accepts either the bare name or `<dataset>/<name>` (for a
+nested dataset, `<sub>/<file>/<case>`).
+
 Grader settings and target inputs are pydantic models, so typos (`must_cal`), unknown
 tool names and wrong types are rejected before anything runs, with every problem listed
 in one error. A broken dataset file blocks only itself (and `--dataset all`); the other
 datasets still run. Step-by-step guide: [docs/adding_an_eval.md](docs/adding_an_eval.md).
-[tests/test_extensions.py](tests/test_extensions.py) plugs in a custom target, dataset
+[tests/suite/test_extensions.py](tests/suite/test_extensions.py) plugs in a custom target, dataset
 and grader end-to-end.
 
 ## Run parameters & artifacts
@@ -241,6 +285,7 @@ Defaults come from the code and the environment (`PROMPT_VERSION`, `OPENCODE_MOD
 ```bash
 uv run python -m evals.runner --offline --dataset end_to_end --set agent.system_version=v2 --repeats 1
 uv run python -m evals.runner --offline --dataset end_to_end --params '{"agent": {"toolset": "none"}}'
+uv run python -m evals.runner --offline --dataset end_to_end --set checks.min_pass_rate.min_rate=0.9 --repeats 1
 ```
 
 | Key | Meaning |
@@ -251,19 +296,22 @@ uv run python -m evals.runner --offline --dataset end_to_end --params '{"agent":
 | `model`, `base_url` | the agent's LLM for live runs (ignored with `--offline`) |
 | `repeats` | runs per case (`--repeats N` is a shortcut) |
 | `pass_rule` | `every_repeat` (default) or `majority`: how many repeats must pass for a case to pass |
+| `checks.<name>.<field>` | suite-level checks to run after grading, e.g. `checks.min_pass_rate.min_rate=0.9` (default: none) |
 
 Every suite run writes reproducible artifacts under `runs/<session>/`:
 - `params.json` — the params, model and base URL the run really used, plus the dataset, the cases, the tier and the offline flag
-- `summary.md` — totals, per-case table, failure reasons, params
-- `<case>-<rep>/trajectory.json` — ATIF-v1.8 trace, with token counts per step and in total when the model reports them (cost is not recorded: that needs a price list)
-- `<case>-<rep>/grades.json` — per-grader pass/fail, scores, reasons and details, plus the
+- `summary.md` — totals, per-case table, failure reasons, suite check verdicts, params
+- `results.json` — machine-readable per-case status (`passed`/`failed`/`skipped`/`error`), repeat
+  counts, per-grader pass flags and mean numeric scores, plus suite check results; `just compare` diffs two of these
+- `<dataset>/<case>-<rep>/trajectory.json` — ATIF-v1.8 trace, with token counts per step and in total when the model reports them (cost is not recorded: that needs a price list)
+- `<dataset>/<case>-<rep>/grades.json` — per-grader pass/fail, scores, reasons and details, plus the
   run's side effects (refund ledger) and metadata. A case whose target crashed, or whose result cannot be saved as JSON, gets a
   `crashed` failure line and an `error` + `traceback` here; the rest of the suite still runs.
 
 Cases that never call the model (`tool_only`) run without an API key.
 
-Exit codes: `0` every case that ran passed, `1` a case failed or a trace is missing or
-invalid, `2` the command was wrong or nothing was checked (a typo in `--cases`, or every
+Exit codes: `0` every case that ran passed, `1` a case failed, a trace is missing or
+invalid, or a configured suite check failed, `2` the command was wrong or nothing was checked (a typo in `--cases`, or every
 selected case was skipped). Without an API key, a run that needs the model stops with `1`.
 
 ## The LLM judge

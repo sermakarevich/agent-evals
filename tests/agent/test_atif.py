@@ -15,7 +15,7 @@ from agent.trace.schema import SCHEMA_VERSION
 def test_all_offline_runs_emit_valid_atif(run_offline):
     results, session_dir = run_offline("all")
     ran = [r for r in results if not r.skipped]
-    traj_files = list(session_dir.glob("*/trajectory.json"))
+    traj_files = list(session_dir.glob("*/*/trajectory.json"))
     assert len(traj_files) == len(ran)
     for traj_file in traj_files:
         traj = json.loads(traj_file.read_text())

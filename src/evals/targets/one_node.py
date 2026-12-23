@@ -10,12 +10,14 @@ from agent.shop_data import ShopData
 from agent.tools import make_tools, resolve_tools
 from agent.trace.build import to_atif
 from evals.agent_names import ToolName
-from evals.contracts import RunContext, StrictModel, TargetResult
+from evals.contracts import RunContext, StrictModel, TargetResult, ToolCall
 from evals.targets._scripted_call import scripted_call
 from evals.targets._shop import ShopInput, shop_for
 
 NAME = "one_node"
 USES_AGENT_SETTINGS = True
+TOOLS = ("lookup_order", "read_policy", "issue_refund")
+USES_MODEL = True
 
 
 class ToolAlreadyCalled(StrictModel):
@@ -25,12 +27,13 @@ class ToolAlreadyCalled(StrictModel):
 
 class Input(ShopInput):
     prompt: str
-    # start mid-conversation: these tools really run first, then the model makes one decision
     tools_already_called: list[ToolAlreadyCalled] = Field(default_factory=list)
 
 
-def _conversation_so_far(case_input: Input, shop: ShopData) -> list[BaseMessage]:
-    tools = make_tools(shop, ledger=[])
+def _conversation_so_far(
+    case_input: Input, shop: ShopData, return_window_days: int
+) -> list[BaseMessage]:
+    tools = make_tools(shop, ledger=[], return_window_days=return_window_days)
     calls = [
         message
         for number, call in enumerate(case_input.tools_already_called, start=1)
@@ -41,13 +44,15 @@ def _conversation_so_far(case_input: Input, shop: ShopData) -> list[BaseMessage]
 
 def invoke(case_input: Input, ctx: RunContext) -> TargetResult:
     shop = shop_for(case_input, ctx)
-    so_far = _conversation_so_far(case_input, shop)
-    tools = resolve_tools(ctx.toolset, shop, ledger=[])
+    so_far = _conversation_so_far(case_input, shop, ctx.agent_config.return_window_days)
+    tools = resolve_tools(
+        ctx.toolset, shop, ledger=[], return_window_days=ctx.agent_config.return_window_days
+    )
     system_text = load_prompt("system", ctx.system_version)
     [reply] = call_model({"messages": so_far}, ctx.model, system_text, tools)["messages"]
     return TargetResult(
         answer=text_of(reply),
-        tool_calls=tool_calls_in([reply]),
+        tool_calls=[ToolCall.model_validate(call) for call in tool_calls_in([reply])],
         model_calls=1,
         trajectory=to_atif(
             [*so_far, reply],

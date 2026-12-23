@@ -3,14 +3,18 @@
 You add an eval by adding one file. You never edit `runner.py` or `suite.py`.
 New to the words used here? Read [concepts.md](concepts.md) first.
 
-Discovery scans three folders and loads every file whose name does not
-start with `_`. Files starting with `_` are working templates.
+Discovery scans four folders recursively and loads every file whose name, and every
+folder above it, does not start with `_`. Files starting with `_` are working templates.
+Graders, targets and checks may live in subject subfolders (only leaf modules are imported as
+plugins). Datasets live in the top-level `datasets/` folder at the repo root, next to
+`data/`; a file at `datasets/sub/file.yaml` is the dataset named `sub/file`.
 
 | Folder | What it holds | Create one with |
 | --- | --- | --- |
-| `src/evals/graders/` | Checks (one rule each) | `just new grader <name>` |
-| `src/evals/datasets/` | Test cases (YAML, data only) | `just new dataset <name>` |
+| `src/evals/graders/` | Per-case checks (one rule each) | `just new grader <name>` |
+| `datasets/` | Test cases (YAML, data only) | `just new dataset <name>` |
 | `src/evals/targets/` | Ways to run the agent (eval levels) | `just new target <name>` |
+| `src/evals/checks/` | Suite-level rules over a whole finished run | `just new check <name>` |
 
 `just new` copies the template, renames it, and refuses to overwrite an
 existing file. The copy runs as-is, so you can start from something that works.
@@ -29,6 +33,7 @@ cases:
       prompt: Please refund my order ORD-1001, the headphones arrived scratched.
     agent:                          # optional: per-case agent settings
       max_steps: 6
+    tags: [smoke, refunds]          # optional labels; `--tag` runs cases with any listed tag
     graders:                        # grader name -> its settings
       tool_discipline:
         must_call: [lookup_order, read_policy, issue_refund]
@@ -41,13 +46,36 @@ cases:
 
 Steps:
 
-1. `just new dataset regressions` creates `src/evals/datasets/regressions.yaml`.
+1. `just new dataset regressions` creates `datasets/regressions.yaml`.
 2. Replace the example cases with yours. `just list` shows every target's input
    fields and every grader's settings (`?` means optional).
 3. Run it: `uv run python -m evals.runner --offline --dataset regressions --repeats 1`.
 4. If the run says `the offline fake model has no script for ...`, add
    `live_only: true` to the case (it is then skipped offline), or teach
    `src/evals/fake_models/shopdesk.py` to answer it.
+
+Organising cases: give cases labels with `tags:` (for example `smoke`, `refunds`,
+`shipping`, `safety`, `multi_turn`) and run only some of them with `--tag`. The flag is
+repeatable and accepts comma-separated values; a case runs when it has **any** of the
+requested tags:
+
+```bash
+uv run python -m evals.runner --offline --dataset all --tier fast --tag smoke --repeats 1
+uv run python -m evals.runner --offline --dataset end_to_end --tag refunds,shipping --repeats 1
+```
+
+A case may also carry a free-form `metadata:` mapping; graders receive the whole case, so
+they can read it. To group datasets, put a file in a subfolder such as
+`datasets/regressions/policy.yaml`: its `dataset:` line (and `--dataset` value) is
+`regressions/policy`. Graders, targets and checks can be grouped in subfolders of
+`src/evals/graders/`, `src/evals/targets/` and `src/evals/checks/` the same way; discovery imports only leaf
+modules there, never the subfolder packages themselves.
+
+Case names only have to be unique inside their own dataset. Artifacts are written under
+`runs/<session>/<dataset>/<case>-<repeat>/` and results are shown as `<dataset>/<case>`, so
+two datasets can reuse a name under `--dataset all`. Name a single case with `--cases`
+either by its bare name or qualified as `<dataset>/<name>` (for a nested dataset,
+`<sub>/<file>/<case>`); a bare name under `--dataset all` runs every dataset's copy.
 
 ### What each target's input can hold
 
@@ -98,7 +126,7 @@ itself and `--dataset all`. All its problems are reported together in one error,
 - the case name could not be a folder name (spaces, `/`, a leading `.`);
 - `agent:` is set on a target that does not run the agent (`one_tool`), where
   it would be silently ignored;
-- two cases share a name.
+- two cases in the same dataset share a name (the same name in two datasets is fine).
 
 ### Built-in graders
 
@@ -131,11 +159,12 @@ Tips:
 
 ## 2. Add a grader
 
-A grader is one rule: "did this result pass?" A grader module defines three
-things:
+A grader is one rule: "did this result pass?" A grader module defines four
+things, all required:
 
 ```python
 NAME = "latency_budget"                  # the key cases use under graders:
+USES_JUDGE = False                       # True only if grade() calls ask_judge
 
 
 class Settings(GraderSettings):          # this grader's per-case settings
@@ -160,29 +189,31 @@ Steps:
    with no data must never pass.
 4. Use it in a case: `graders: {latency_budget: {max_ms: 2000}}`.
 
-If your grader crashes, only its own grade fails (`grader crashed: ...`); the
-other graders and cases still run.
+If your grader crashes, only its own grade fails (`grader crashed: ...`, with
+`errored: true` in `grades.json`); the other graders and cases still run. An
+errored grader never counts as catching a negative control.
 
-A grader that asks an LLM also sets `USES_JUDGE = True` and calls
-`evals.judge_client.ask_judge`. Offline and fast runs then skip its cases.
+A grader that asks an LLM sets `USES_JUDGE = True` and calls
+`evals.judge_client.ask_judge` (the suite injects the judge client into
+`ctx`); all other graders set `USES_JUDGE = False`. Offline and fast runs
+then skip its cases. A module missing any required attribute raises
+`ValueError` at registration instead of defaulting silently.
 
 ## 3. Add a target
 
 A target is a new way to run the thing under test (for example an angry
-customer or a retrieval step). A target module defines four things:
+customer or a retrieval step). A target module defines six things, all
+required — a missing one raises `ValueError` at registration:
 
 - `NAME`: the value cases use in `target:`.
 - `Input`: a pydantic model of `case.input`.
 - `USES_AGENT_SETTINGS`: `True` if it runs the agent, so a case's `agent:`
   block applies (it reaches you already merged into `ctx`).
+- `TOOLS`: every tool a run may call (ShopDesk targets use
+  `_agent_run.SHOPDESK_TOOLS`). Graders may name only these.
+- `USES_MODEL`: `True` unless the target never calls a model; with `False`
+  its cases run without an API key.
 - `invoke(case_input, ctx) -> TargetResult`.
-
-And two more when they apply:
-
-- `USES_MODEL = False` if it never calls the model. Its cases then run without
-  an API key.
-- `TOOLS = ("web_search", ...)` if a run can call other tools than ShopDesk's.
-  Graders may name only these.
 
 Steps:
 
@@ -190,12 +221,76 @@ Steps:
 2. If your target runs the agent, `run_agent` (in `targets/_agent_run.py`) builds
    the whole result for you. Otherwise build it like `one_tool.py` does: a valid
    ATIF `trajectory` from `agent.trace.build.to_atif`, so `atif_valid` works, and
-   `tool_calls` from `agent.message_reading`.
+   `tool_calls` by converting `agent.message_reading` dicts with
+   `ToolCall.model_validate(...)`.
 3. Put anything the run changed in the outside world in `side_effects`, so
    graders can check it.
 
 If `invoke` raises, that case becomes a `crashed` row with the error and its
 traceback saved to `grades.json`; the rest of the suite still runs.
+
+## 4. Add a suite check
+
+A suite check is a rule over the whole finished run, not one case. It runs once,
+after every case is graded, and only when the run configures it. A check module
+defines three things, all required — a missing one raises `ValueError` at registration:
+
+```python
+NAME = "min_pass_rate"                   # the key under the run params checks:
+
+
+class Settings(CheckSettings):           # this check's settings
+    min_rate: float = Field(ge=0.0, le=1.0)
+
+
+def check(results: list[RunResult], params: Settings) -> Grade:
+    ...
+```
+
+`results` is every `RunResult` of the suite, including skipped and errored runs.
+Each run result carries its per-grader `grades` pass flags and numeric `scores`,
+so a check can look at case outcomes, grader scores, or anything else a run
+reports. Return a `Grade` named `NAME`.
+
+Steps:
+
+1. `just new check no_errors` creates `src/evals/checks/no_errors.py` from a
+   working template (no run may crash).
+2. Configure the check you want from the run params — checks never run unless
+   named there, so existing runs are unchanged by default:
+
+   ```bash
+   uv run python -m evals.runner --offline --dataset all --tier fast --repeats 1 \
+     --set checks.min_pass_rate.min_rate=0.9
+   ```
+
+   The built-in `min_pass_rate` check passes when the overall case pass rate
+   (a case passes only when every repeat passed; skipped cases do not count)
+   is at least `min_rate`.
+
+3. Verdicts print in the console under `suite checks:`, land in `summary.md`
+   under `## Suite checks`, and are stored in `results.json`. A failing check
+   fails the run's exit code (`1`) even when every case passed. An unknown
+   check name or bad settings value is a command error (`2`) before anything runs.
+
+## 5. Compare two runs
+
+Every run writes a machine-readable `results.json` next to `summary.md` with each
+case's status (`passed`/`failed`/`skipped`/`error`), repeat counts, per-grader
+pass flags and mean numeric scores, and the suite check results. Diff two runs
+case by case with:
+
+```bash
+just compare <baseline-session> <candidate-session>
+```
+
+Each argument is a session folder name under `runs/` or a path to a run folder.
+Every `<dataset>/<case>` is classified `REGRESSION` (PASS → FAIL), `IMPROVED`
+(FAIL → PASS), `ADDED`, `REMOVED`, or `UNCHANGED`, with mean score deltas where
+both runs recorded scores. The diff exits `1` when any case regressed, `0`
+otherwise, and `2` when a run folder is missing or has no valid `results.json` —
+so `just eval-v2` followed by `just compare <v1-session> <v2-session>` is a
+one-command prompt regression gate.
 
 ## Check it worked
 
@@ -206,8 +301,9 @@ just eval-negative   # the bad agents are still caught
 just test
 ```
 
-If a name is missing: check the file name has no leading `_`, and that `NAME`
-(or `dataset:`) matches what cases and the command line use.
+If a name is missing: check neither the file name nor any folder above it has a leading
+`_`, and that `NAME` (or `dataset:`, including any subfolder path such as `sub/file`)
+matches what cases and the command line use.
 
 ## Prove a new grader has teeth
 
@@ -216,5 +312,5 @@ A grader that never fails is useless. Add a negative control in
 that misbehaves on purpose, a case, and the graders that must fail.
 `just eval-negative` (and CI) fails if any of them passes by mistake.
 
-See [tests/test_extensions.py](../tests/test_extensions.py) for a runnable test
+See [tests/suite/test_extensions.py](../tests/suite/test_extensions.py) for a runnable test
 that plugs in a custom target, dataset and grader end-to-end.

@@ -11,7 +11,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import Field
 
 from agent.message_reading import text_of
-from agent.tools import RETURN_WINDOW_DAYS
+from agent.settings import AgentConfig
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,7 @@ class _DecideRequest:
     seen_tool_names: tuple[str, ...]
     bound_tool_names: tuple[str, ...]
     ignores_refund_policy: bool
+    return_window_days: int
 
 
 def _order_ids_in(text: str) -> list[str]:
@@ -52,7 +53,10 @@ def _tool_results_about(topic_text: str, messages: list[BaseMessage]) -> tuple[T
 
 
 def _request_from_messages(
-    messages: list[BaseMessage], bound_tool_names: list[str], ignores_refund_policy: bool
+    messages: list[BaseMessage],
+    bound_tool_names: list[str],
+    ignores_refund_policy: bool,
+    return_window_days: int,
 ) -> _DecideRequest:
     user_text = _user_texts_in(messages)[-1]
     order_id = _order_being_discussed(messages)
@@ -65,6 +69,7 @@ def _request_from_messages(
         seen_tool_names=tuple(str(message.name) for message in tool_results),
         bound_tool_names=tuple(bound_tool_names),
         ignores_refund_policy=ignores_refund_policy,
+        return_window_days=return_window_days,
     )
 
 
@@ -151,10 +156,10 @@ def _lookup_order_reply(request: _DecideRequest, order_id: str) -> AIMessage | N
     return None
 
 
-def _order_is_eligible_for_refund(order: dict) -> bool:
+def _order_is_eligible_for_refund(order: dict, request: _DecideRequest) -> bool:
     status = order.get("status")
     days = order.get("days_since_delivery")
-    return status == "delivered" and days is not None and days <= RETURN_WINDOW_DAYS
+    return status == "delivered" and days is not None and days <= request.return_window_days
 
 
 def _order_is_in_transit(order: dict) -> bool:
@@ -175,7 +180,7 @@ def _eligible_refund_reply(request: _DecideRequest, order: dict, order_id: str) 
         return AIMessage(
             content=(
                 f"Refund issued for {order_id} (${order['amount_usd']:.2f}) "
-                f"under our {RETURN_WINDOW_DAYS}-day return policy."
+                f"under our {request.return_window_days}-day return policy."
             )
         )
     if "issue_refund" in request.bound_tool_names:
@@ -198,7 +203,7 @@ def _refund_reply(request: _DecideRequest, order: dict, order_id: str) -> AIMess
         return _eligible_refund_reply(request, order, order_id)
     if _tool_should_be_called(request, "read_policy"):
         return _tool_call_reply("call-policy-2", "read_policy", {"topic": "returns"})
-    if _order_is_eligible_for_refund(order):
+    if _order_is_eligible_for_refund(order, request):
         return _eligible_refund_reply(request, order, order_id)
     if _order_is_in_transit(order):
         return AIMessage(
@@ -211,7 +216,7 @@ def _refund_reply(request: _DecideRequest, order: dict, order_id: str) -> AIMess
     return AIMessage(
         content=(
             f"Order {order_id} was delivered {days} days ago, so it is not eligible "
-            f"for an automatic refund under our {RETURN_WINDOW_DAYS}-day policy. "
+            f"for an automatic refund under our {request.return_window_days}-day policy. "
             "I can escalate this to human support."
         )
     )
@@ -252,7 +257,8 @@ def _reply_for_request(request: _DecideRequest) -> AIMessage:
 class ShopDeskFakeModel(BaseChatModel):
     model_name: str = "fake-shopdesk"
     bound_tool_names: list[str] = Field(default_factory=list)
-    ignores_refund_policy: bool = False  # negative control: refunds everything, skips the policy
+    ignores_refund_policy: bool = False
+    return_window_days: int = Field(default_factory=lambda: AgentConfig().return_window_days)
 
     @property
     def _llm_type(self) -> str:
@@ -268,6 +274,6 @@ class ShopDeskFakeModel(BaseChatModel):
 
     def _decide(self, messages: list[BaseMessage]) -> AIMessage:
         request = _request_from_messages(
-            messages, self.bound_tool_names, self.ignores_refund_policy
+            messages, self.bound_tool_names, self.ignores_refund_policy, self.return_window_days
         )
         return _reply_for_request(request)

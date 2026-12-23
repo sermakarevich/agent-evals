@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from agent import agent as agent_mod
-from evals.contracts import RunContext, TargetResult
+from evals.contracts import RunContext, TargetResult, ToolCall
 from evals.targets._shop import ShopInput, shop_for
 
 
@@ -19,7 +19,7 @@ def run_agent(turns: list[str], case_input: ShopInput, ctx: RunContext) -> Targe
     )
     return TargetResult(
         answer=run.answer,
-        tool_calls=run.tool_calls,
+        tool_calls=[ToolCall.model_validate(call) for call in run.tool_calls],
         model_calls=run.model_calls,
         trajectory=run.trajectory,
         outcome=run.outcome,

@@ -3,7 +3,7 @@
 Create your own with `just new target <name>` (copies this file and renames it).
 This one runs the whole agent for a customer who types in capital letters.
 
-A target module defines four things:
+A target module defines six things:
 
 - `NAME`: the value cases use in `target:`.
 - `Input`: a pydantic model of `case.input`. Unknown or missing keys fail on load.
@@ -15,18 +15,17 @@ A target module defines four things:
 - `invoke(case_input, ctx) -> TargetResult`. `run_agent` builds the result for
   you when you run the agent. For anything else, build it yourself like
   one_tool.py does: a trace from `agent.trace.build.to_atif` (so `atif_valid`
-  works), `tool_calls` from `agent.message_reading`, and `side_effects` for
+  works), typed `tool_calls` converted from `agent.message_reading` dicts
+  via `ToolCall.model_validate(...)`, and `side_effects` for
   anything the run changed in the outside world (records written, refunds
   issued), so graders can check it. Leave out what your target cannot know:
   `outcome_label` and `refund_ledger` then fail with a clear reason instead of
   passing on made-up data.
-
-And two more when they apply:
-
-- `USES_MODEL = False`: the target never calls the model, so its cases run
-  without an API key.
-- `TOOLS = ("search", ...)`: the tools a run can call, when they are not the
-  ShopDesk agent's. Graders may name only these.
+- `TOOLS`: the tools a run can call, e.g.
+  `TOOLS = ("lookup_order", "read_policy", "issue_refund")`. Graders may name
+  only these.
+- `USES_MODEL`: `True` when the target calls the model; `False` when it never
+  does, so its cases run without an API key.
 
 Files starting with '_' are not discovered. `just list` shows every target and
 its input fields.
@@ -40,6 +39,8 @@ from evals.targets._shop import ShopInput
 
 NAME = "shouting_customer_example"
 USES_AGENT_SETTINGS = True
+TOOLS = ("lookup_order", "read_policy", "issue_refund")
+USES_MODEL = True
 
 
 class Input(ShopInput):

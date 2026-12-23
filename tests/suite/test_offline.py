@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import importlib
 import json
+import sys
 
 import pytest
 
 from agent.model import make_model
-from agent.settings import load_settings
+from agent.settings import AgentConfig, load_settings
 from evals.contracts import Case
-from evals.discovery import get_registry
+from evals.discovery import _modules_in, get_registry
 from evals.judge_client import JudgeUnavailable
-from evals.params import RunParams, agent_config_for, resolve_params
+from evals.params import RunParams, agent_config_for, default_run_params, resolve_params
+from evals.settings import EvalConfig
 
 
 def test_registry_discovers_builtin_components_but_not_the_templates():
@@ -30,6 +33,36 @@ def test_registry_discovers_builtin_components_but_not_the_templates():
     }
     assert "shouting_customer_example" not in reg.targets
     assert "latency_budget_example" not in reg.graders
+
+
+def test_recursive_discovery_imports_only_leaf_modules_outside_private_segments(
+    tmp_path, monkeypatch
+):
+    package = tmp_path / "recursive_plugins_probe"
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    (package / "top.py").write_text("NAME = 'top'\n")
+    subject = package / "subject"
+    subject.mkdir()
+    (subject / "__init__.py").write_text("")
+    (subject / "nested.py").write_text("NAME = 'nested'\n")
+    (subject / "_private.py").write_text("raise RuntimeError('must not be imported')\n")
+    (package / "_skip_me.py").write_text("raise RuntimeError('must not be imported')\n")
+    hidden = package / "_hidden"
+    hidden.mkdir()
+    (hidden / "__init__.py").write_text("")
+    (hidden / "secret.py").write_text("raise RuntimeError('must not be imported')\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    importlib.invalidate_caches()
+    try:
+        modules = _modules_in("recursive_plugins_probe")
+        assert {module.__name__ for module in modules} == {
+            "recursive_plugins_probe.top",
+            "recursive_plugins_probe.subject.nested",
+        }
+    finally:
+        for name in [name for name in sys.modules if name.startswith("recursive_plugins_probe")]:
+            del sys.modules[name]
 
 
 @pytest.mark.parametrize(
@@ -68,7 +101,11 @@ def test_dotted_params_override_reaches_the_run(run_offline):
     """Plumbing only: the fake model ignores the system prompt, so this proves
     `--set` values reach the run and its artifacts, not that v2 behaves better."""
     params = resolve_params(
-        None, None, ["agent.system_version=v2", "agent.max_steps=4", "repeats=1"]
+        None,
+        None,
+        ["agent.system_version=v2", "agent.max_steps=4", "repeats=1"],
+        eval_config=EvalConfig(),
+        agent_config=AgentConfig(),
     )
     results, session_dir = run_offline("end_to_end", params=params)
     assert all(r.passed for r in results)
@@ -91,9 +128,25 @@ def test_params_file_says_which_cases_ran(run_offline):
 
 def test_temperature_is_a_run_setting_that_reaches_the_live_model(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-    params = resolve_params(None, None, ["agent.temperature=0.7"])
-    model = make_model(load_settings(agent_config_for(params)))
+    params = resolve_params(
+        None, None, ["agent.temperature=0.7"], eval_config=EvalConfig(), agent_config=AgentConfig()
+    )
+    model = make_model(load_settings(agent_config_for(params, AgentConfig())))
     assert model.temperature == 0.7
+
+
+def test_run_param_defaults_come_from_the_supplied_configs():
+    eval_config = EvalConfig(default_repeats=1, default_judge_temperature=0.5)
+    agent_config = AgentConfig(max_steps=9)
+    params = resolve_params(
+        None, None, [], eval_config=eval_config, agent_config=agent_config
+    )
+    assert params.repeats == 1
+    assert params.judge.temperature == 0.5
+    assert params.agent.max_steps == 9
+    defaults = default_run_params(eval_config=eval_config, agent_config=agent_config)
+    assert defaults.repeats == 1
+    assert defaults.agent.max_steps == 9
 
 
 @pytest.mark.parametrize(
@@ -111,15 +164,20 @@ def test_temperature_is_a_run_setting_that_reaches_the_live_model(monkeypatch):
 )
 def test_bad_params_are_rejected(sets, message):
     with pytest.raises(ValueError, match=message):
-        resolve_params(None, None, sets)
+        resolve_params(
+            None, None, sets, eval_config=EvalConfig(), agent_config=AgentConfig()
+        )
 
 
 def test_an_unknown_prompt_version_in_the_environment_is_rejected(monkeypatch):
     monkeypatch.setenv("PROMPT_VERSION", "v9")
     with pytest.raises(ValueError, match="unknown system_version 'v9'"):
-        resolve_params(None, None, [])
+        resolve_params(None, None, [], eval_config=EvalConfig(), agent_config=AgentConfig())
     monkeypatch.setenv("PROMPT_VERSION", " ")
-    assert resolve_params(None, None, []).agent.system_version == "v1"
+    params = resolve_params(
+        None, None, [], eval_config=EvalConfig(), agent_config=AgentConfig()
+    )
+    assert params.agent.system_version == "v1"
 
 
 def test_judge_cases_skip_in_fast_and_fail_in_full_without_key(run_offline, monkeypatch):

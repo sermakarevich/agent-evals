@@ -7,7 +7,7 @@ from evals.contracts import RunContext, TargetInput
 
 
 class ShopInput(TargetInput):
-    orders: list[Order] = Field(default_factory=list)  # this case's own orders, added to the shop
+    orders: list[Order] = Field(default_factory=list)
 
 
 def shop_for(case_input: ShopInput, ctx: RunContext) -> ShopData:

@@ -7,9 +7,10 @@ import yaml
 
 from evals.cases.loader import load_dataset
 from evals.contracts import Case
-from evals.discovery import get_registry
+from evals.discovery import discover, get_registry
+from evals.settings import EvalConfig
 
-DATASETS_DIR = Path(__file__).resolve().parent.parent / "src" / "evals" / "datasets"
+DATASETS_DIR = Path(__file__).resolve().parent.parent.parent / "datasets"
 BUILTIN_DATASETS = {
     "end_to_end",
     "judge_demo",
@@ -46,14 +47,60 @@ def test_all_yaml_datasets_are_discovered_and_the_template_is_not():
     assert set(registry.datasets) >= BUILTIN_DATASETS
     assert all(registry.datasets.values()), "every dataset has at least one case"
     assert (DATASETS_DIR / "_template.yaml").is_file()
+    assert EvalConfig().datasets_dir == DATASETS_DIR
+    assert not (DATASETS_DIR.parent / "src" / "evals" / "datasets").exists()
     assert "example_regression_suite" not in registry.datasets
 
 
+def test_nested_datasets_are_discovered_by_their_relative_path(tmp_path):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "_private").mkdir()
+    (tmp_path / "top.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "dataset": "top",
+                "cases": [_valid_document()["cases"][0] | {"name": "top-case"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "sub" / "nested.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "dataset": "sub/nested",
+                "cases": [_valid_document()["cases"][0] | {"name": "nested-case"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "_private" / "hidden.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "dataset": "_private/hidden",
+                "cases": [_valid_document()["cases"][0] | {"name": "hidden-case"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "_ignored.yaml").write_text(
+        yaml.safe_dump(_valid_document() | {"dataset": "_ignored"}), encoding="utf-8"
+    )
+    registry = discover(tmp_path)
+    assert set(registry.datasets) == {"top", "sub/nested"}
+    assert registry.broken_datasets == {}
+    assert [case.name for case in registry.datasets["sub/nested"]] == ["nested-case"]
+
+
 def test_valid_document_loads_and_empty_grader_settings_become_dicts(tmp_path):
-    name, cases = _load(tmp_path, _valid_document())
+    document = _valid_document()
+    document["cases"][0]["tags"] = ["smoke", "refunds"]
+    document["cases"][0]["metadata"] = {"owner": "qa"}
+    name, cases = _load(tmp_path, document)
     assert name == "tiny"
     assert cases[0].graders == {"answer_contains": {"phrases": ["hello"]}, "atif_valid": {}}
     assert cases[0].agent == {}
+    assert cases[0].tags == ("smoke", "refunds")
+    assert cases[0].metadata == {"owner": "qa"}
 
 
 def _broken(change) -> dict:

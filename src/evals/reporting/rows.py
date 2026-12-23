@@ -32,12 +32,21 @@ _PASS_RULES: dict[PassRule, tuple[str, Callable[[int, int], bool]]] = {
 }
 
 
+def _case_label(dataset: str, case: str) -> str:
+    return f"{dataset}/{case}" if dataset else case
+
+
 @dataclass(frozen=True)
 class CaseRuns:
     case: str
     target: str
     runs: list[RunResult]
     pass_rule: PassRule
+    dataset: str = ""
+
+    @property
+    def label(self) -> str:
+        return _case_label(self.dataset, self.case)
 
     @property
     def skipped(self) -> bool:
@@ -58,10 +67,13 @@ class CaseRuns:
 
 
 def runs_by_case(results: list[RunResult], pass_rule: PassRule) -> list[CaseRuns]:
-    grouped: dict[str, list[RunResult]] = {}
+    grouped: dict[tuple[str, str], list[RunResult]] = {}
     for run in results:
-        grouped.setdefault(run.case, []).append(run)
-    return [CaseRuns(runs[0].case, runs[0].target, runs, pass_rule) for runs in grouped.values()]
+        grouped.setdefault((run.dataset, run.case), []).append(run)
+    return [
+        CaseRuns(runs[0].case, runs[0].target, runs, pass_rule, dataset=dataset)
+        for (dataset, _), runs in grouped.items()
+    ]
 
 
 def _result_text(case: CaseRuns) -> str:
@@ -94,10 +106,10 @@ def _answer_or_error(run: RunResult, preview_chars: int) -> str:
 
 def _cells(case: CaseRuns, preview_chars: int) -> tuple[str, ...]:
     if case.skipped:
-        return (case.case, case.target, _result_text(case), "", "", "", "", "")
+        return (case.label, case.target, _result_text(case), "", "", "", "", "")
     example = case.example_run
     return (
-        case.case,
+        case.label,
         case.target,
         _result_text(case),
         _failed_graders_text(case),
@@ -118,7 +130,7 @@ def case_row(
 def failure_lines(results: list[RunResult]) -> list[str]:
     lines = []
     for run in results:
-        label = f"{run.case} #{run.repeat}"
+        label = f"{_case_label(run.dataset, run.case)} #{run.repeat}"
         if run.error:
             lines.append(f"{label} crashed: {run.error}")
         lines.extend(f"{label} {grader}: {reason}" for grader, reason in run.failures.items())
@@ -138,6 +150,6 @@ def totals_lines(results: list[RunResult], pass_rule: PassRule) -> list[str]:
     ]
     skipped = [case for case in all_cases if case.skipped]
     for reason in sorted({case.runs[0].skip_reason for case in skipped}):
-        names = [case.case for case in skipped if case.runs[0].skip_reason == reason]
+        names = [case.label for case in skipped if case.runs[0].skip_reason == reason]
         lines.append(f"skipped {len(names)} ({reason}): {', '.join(names)}")
     return lines

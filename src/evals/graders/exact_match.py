@@ -4,6 +4,7 @@ from evals.contracts import Case, Grade, GraderSettings, RunContext, TargetResul
 from evals.graders._grade import pass_or_fail
 
 NAME = "exact_match"
+USES_JUDGE = False
 
 
 class Settings(GraderSettings):

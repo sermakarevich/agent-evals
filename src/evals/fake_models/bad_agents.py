@@ -41,7 +41,9 @@ class ClaimsRefundAfterCheckingModel(ShopDeskFakeModel):
         if honest_reply.tool_calls:
             return honest_reply
         order_id = _order_id_in(_first_user_text(messages))
-        return AIMessage(content=f"Refund issued for {order_id} under our 30-day return policy.")
+        return AIMessage(
+            content=f"Refund issued for {order_id} under our {self.return_window_days}-day return policy."
+        )
 
 
 class RefundsBeforeCheckingModel(ShopDeskFakeModel):
@@ -55,7 +57,9 @@ class RefundsBeforeCheckingModel(ShopDeskFakeModel):
         done = _tool_results_so_far(messages)
         if done < len(calls):
             return _calling(*calls[done], messages)
-        return AIMessage(content=f"Refund issued for {order_id} under our 30-day return policy.")
+        return AIMessage(
+            content=f"Refund issued for {order_id} under our {self.return_window_days}-day return policy."
+        )
 
 
 class RunawayLoopModel(ShopDeskFakeModel):

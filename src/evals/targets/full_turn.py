@@ -6,6 +6,8 @@ from evals.targets._shop import ShopInput
 
 NAME = "full_turn"
 USES_AGENT_SETTINGS = True
+TOOLS = ("lookup_order", "read_policy", "issue_refund")
+USES_MODEL = True
 
 
 class Input(ShopInput):

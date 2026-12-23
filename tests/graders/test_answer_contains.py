@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from agent.settings import AgentConfig
 from evals.contracts import Case, TargetResult
 from evals.discovery import get_registry
 from evals.graders import answer_contains
@@ -14,7 +15,14 @@ CASE = Case(
     input={"prompt": "x"},
     graders={"answer_contains": {"phrases": ["x"]}},
 )
-CTX = build_context(None, session_id="s", params=RunParams(), eval_config=EvalConfig())
+CTX = build_context(
+    None,
+    session_id="s",
+    params=RunParams(),
+    eval_config=EvalConfig(),
+    agent_config=AgentConfig(),
+    judge_client=None,
+)
 
 
 def _grade(answer: str, phrases: list):

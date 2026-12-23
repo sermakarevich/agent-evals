@@ -7,7 +7,7 @@ from rich.console import Console
 from rich.table import Table
 
 from agent.trace.check import validate_atif
-from evals.contracts import RunResult
+from evals.contracts import Grade, RunResult
 from evals.params import RunParams
 from evals.reporting.artifacts import run_folder, trajectory_file
 from evals.reporting.rows import case_row, failure_lines, runs_by_case, totals_lines
@@ -63,6 +63,16 @@ def print_totals(results: list[RunResult], pass_rule: PassRule) -> None:
         print(line)
 
 
+def print_suite_checks(checks: list[Grade]) -> None:
+    if not checks:
+        return
+    print("suite checks:")
+    for grade in checks:
+        verdict = "PASS" if grade.passed else "FAIL"
+        reason = f" — {grade.reason}" if grade.reason else ""
+        print(f"  {grade.grader}: {verdict}{reason}")
+
+
 def _trace_problems(trace_file: Path) -> list[str]:
     try:
         return validate_atif(json.loads(trace_file.read_text()))
@@ -72,8 +82,11 @@ def _trace_problems(trace_file: Path) -> list[str]:
 
 def verify_atif_trajectories(session_dir: Path, results: list[RunResult]) -> int:
     finished = [run for run in results if not run.skipped and not run.error]
-    folders = [run_folder(session_dir, run.case, run.repeat) for run in finished]
-    problems = {folder.name: _trace_problems(trajectory_file(folder)) for folder in folders}
+    folders = [run_folder(session_dir, run.dataset, run.case, run.repeat) for run in finished]
+    problems = {
+        folder.relative_to(session_dir).as_posix(): _trace_problems(trajectory_file(folder))
+        for folder in folders
+    }
     invalid = {name: errors for name, errors in problems.items() if errors}
     for name, errors in invalid.items():
         print(f"ATIF invalid in {name}: {errors}")

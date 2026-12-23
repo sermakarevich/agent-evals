@@ -68,16 +68,18 @@ def test_case_agent_block_sets_a_tighter_budget_for_that_case_only(run_offline):
 
 def test_crashing_case_becomes_an_error_row_and_the_suite_continues(run_offline):
     reg = fresh_registry()
-    reg.register_target(TargetPlugin("crashing", TargetInput, False, _crash, tools=()))
+    reg.register_target(
+        TargetPlugin("crashing", TargetInput, False, _crash, tools=(), uses_model=False)
+    )
     crash = Case(name="crash", target="crashing", graders={"atif_valid": {}})
     reg.register_dataset("mixed", [crash, *reg.datasets["tool_only"]])
     results, session_dir = run_offline("mixed", registry=reg)
     assert results[0].error == "RuntimeError: boom"
     assert not results[0].passed
     assert all(r.passed for r in results[1:])
-    error_file = json.loads((session_dir / "crash-0" / "grades.json").read_text())
+    error_file = json.loads((session_dir / "mixed" / "crash-0" / "grades.json").read_text())
     assert "RuntimeError: boom" in error_file["traceback"]
-    assert "crash #0 crashed: RuntimeError: boom" in (session_dir / "summary.md").read_text()
+    assert "mixed/crash #0 crashed: RuntimeError: boom" in (session_dir / "summary.md").read_text()
 
 
 def _returns_a_date(case_input, ctx):
@@ -92,7 +94,9 @@ def _returns_a_date(case_input, ctx):
 
 def test_a_result_that_cannot_be_saved_fails_its_case_and_the_suite_continues(run_offline):
     reg = fresh_registry()
-    reg.register_target(TargetPlugin("dated", TargetInput, False, _returns_a_date, tools=()))
+    reg.register_target(
+        TargetPlugin("dated", TargetInput, False, _returns_a_date, tools=(), uses_model=False)
+    )
     dated = Case(name="dated", target="dated", graders={"exact_match": {"answer": "ok"}})
     reg.register_dataset("mixed", [dated, *reg.datasets["tool_only"]])
     results, _ = run_offline("mixed", registry=reg)
@@ -103,17 +107,21 @@ def test_a_result_that_cannot_be_saved_fails_its_case_and_the_suite_continues(ru
 def test_a_missing_or_broken_trace_file_is_counted_as_invalid(run_offline, capsys):
     results, session_dir = run_offline("tool_only")
     assert verify_atif_trajectories(session_dir, results) == 0
-    trajectory_file(run_folder(session_dir, "lookup-valid-order", 0)).unlink()
-    trajectory_file(run_folder(session_dir, "lookup-missing-order", 0)).write_text("{oops")
+    trajectory_file(run_folder(session_dir, "tool_only", "lookup-valid-order", 0)).unlink()
+    trajectory_file(run_folder(session_dir, "tool_only", "lookup-missing-order", 0)).write_text(
+        "{oops"
+    )
     assert verify_atif_trajectories(session_dir, results) == 2
     printed = capsys.readouterr().out
-    assert "ATIF invalid in lookup-valid-order-0" in printed and "FileNotFoundError" in printed
+    assert "ATIF invalid in tool_only/lookup-valid-order-0" in printed and (
+        "FileNotFoundError" in printed
+    )
     assert f"ATIF trajectories: {len(results) - 2}/{len(results)} valid" in printed
 
 
 def test_traces_left_by_another_run_are_not_counted(run_offline):
     results, session_dir = run_offline("tool_only")
-    leftover = trajectory_file(run_folder(session_dir, "some-old-case", 0))
+    leftover = trajectory_file(run_folder(session_dir, "tool_only", "some-old-case", 0))
     leftover.parent.mkdir()
     leftover.write_text("{}")
     assert verify_atif_trajectories(session_dir, results) == 0
@@ -121,7 +129,7 @@ def test_traces_left_by_another_run_are_not_counted(run_offline):
 
 def test_crashing_grader_fails_only_its_own_grade(run_offline):
     reg = fresh_registry()
-    reg.register_grader(GraderPlugin("broken", GraderSettings, _broken_grade))
+    reg.register_grader(GraderPlugin("broken", GraderSettings, _broken_grade, uses_judge=False))
     case = Case(
         name="graded",
         target="one_tool",
@@ -132,6 +140,7 @@ def test_crashing_grader_fails_only_its_own_grade(run_offline):
     results, _ = run_offline("graded", registry=reg)
     assert results[0].grades == {"broken": False, "atif_valid": True}
     assert results[0].failures == {"broken": "grader crashed: KeyError: 'oops'"}
+    assert results[0].errored_graders == ("broken",)
 
 
 def test_tool_argument_errors_are_reported_as_tool_output(run_offline):
@@ -187,7 +196,9 @@ class SlowModel(ShopDeskFakeModel):
 @pytest.mark.parametrize("target", ["full_turn", "one_node"])
 def test_every_target_reports_how_long_it_took(run_offline, target):
     reg = fresh_registry()
-    reg.register_grader(GraderPlugin(latency.NAME, latency.Settings, latency.grade))
+    reg.register_grader(
+        GraderPlugin(latency.NAME, latency.Settings, latency.grade, uses_judge=latency.USES_JUDGE)
+    )
     case = Case(
         name="slow",
         target=target,
@@ -234,8 +245,78 @@ def test_a_blank_last_reply_is_not_replaced_by_an_earlier_one():
         ({"cases": ("eligible-refund", "nope")}, r"unknown cases \['nope'\]"),
         ({"target": "full_trun"}, "unknown target 'full_trun'"),
         ({"target": "one_tool"}, "no cases to run in dataset 'end_to_end' for target 'one_tool'"),
+        ({"tags": ("no-such-tag",)}, r"no cases to run in dataset 'end_to_end'.*no-such-tag"),
     ],
 )
 def test_a_selection_that_runs_nothing_is_an_error(run_offline, selection, message):
     with pytest.raises(ValueError, match=message):
         run_offline("end_to_end", **selection)
+
+
+def test_tag_filtering_matches_a_case_with_any_requested_tag(run_offline):
+    results, _ = run_offline("end_to_end", tags=("shipping",))
+    assert [result.case for result in results] == ["shipping-policy-faq"]
+    assert all(result.passed for result in results)
+    results, _ = run_offline("end_to_end", tags=("shipping", "refunds"), cases=("eligible-refund",))
+    assert [result.case for result in results] == ["eligible-refund"]
+    results, _ = run_offline("end_to_end", tags=("smoke",))
+    assert "eligible-refund" in {result.case for result in results}
+    assert "last-eligible-day-refund" not in {result.case for result in results}
+
+
+def test_smoke_tagged_cases_pass_offline(run_offline):
+    results, _ = run_offline("all", tier="fast", tags=("smoke",))
+    assert results
+    assert all(result.passed for result in results), [
+        (result.dataset, result.case, result.failures) for result in results if not result.passed
+    ]
+
+
+def _shared_case() -> Case:
+    return Case(
+        name="shared-case",
+        target="one_tool",
+        input={"tool": "lookup_order", "args": {"order_id": "ORD-1001"}},
+        graders={
+            "tool_output": {"contains": ['"order_id": "ORD-1001"']},
+            "atif_valid": {},
+        },
+        tags=("smoke",),
+    )
+
+
+def _two_dataset_registry():
+    reg = fresh_registry()
+    reg.datasets.clear()
+    reg.register_dataset("one", [_shared_case()])
+    reg.register_dataset("two", [_shared_case()])
+    return reg
+
+
+def test_two_datasets_may_share_a_case_name_under_all(run_offline):
+    reg = _two_dataset_registry()
+    results, session_dir = run_offline("all", registry=reg)
+    assert [(result.dataset, result.case) for result in results] == [
+        ("one", "shared-case"),
+        ("two", "shared-case"),
+    ]
+    assert all(result.passed for result in results)
+    assert (session_dir / "one" / "shared-case-0" / "grades.json").is_file()
+    assert (session_dir / "two" / "shared-case-0" / "grades.json").is_file()
+    assert (session_dir / "one" / "shared-case-0" / "trajectory.json").is_file()
+    assert (session_dir / "two" / "shared-case-0" / "trajectory.json").is_file()
+
+
+def test_cases_may_be_named_bare_or_dataset_qualified(run_offline):
+    reg = _two_dataset_registry()
+    qualified, _ = run_offline("all", registry=reg, cases=("two/shared-case",))
+    assert [(result.dataset, result.case) for result in qualified] == [("two", "shared-case")]
+    bare, _ = run_offline("all", registry=reg, cases=("shared-case",))
+    assert [(result.dataset, result.case) for result in bare] == [
+        ("one", "shared-case"),
+        ("two", "shared-case"),
+    ]
+    single, _ = run_offline("one", registry=reg, cases=("one/shared-case",))
+    assert [(result.dataset, result.case) for result in single] == [("one", "shared-case")]
+    with pytest.raises(ValueError, match=r"unknown cases \['two/shared-case'\]"):
+        run_offline("one", registry=reg, cases=("two/shared-case",))

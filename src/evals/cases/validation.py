@@ -71,7 +71,7 @@ def _tools_named_in(settings: dict, grader: GraderPlugin) -> set[str]:
     try:
         return grader.settings.model_validate(settings).tool_names()
     except ValidationError:
-        return set()  # _check_grader_settings_fit reports it
+        return set()
 
 
 def _check_target_has_the_tools_graders_name(case: Case, registry: Registry) -> list[str]:
@@ -108,14 +108,18 @@ def _problems_for_case(case: Case, registry: Registry) -> list[str]:
     ]
 
 
-def _duplicate_case_name_problems(cases: list[Case]) -> list[str]:
-    counts = Counter(case.name for case in cases)
-    return [f"case name {name!r} is used {n} times" for name, n in counts.items() if n > 1]
+def _duplicate_case_name_problems(cases: list[Case], registry: Registry) -> list[str]:
+    counts = Counter((registry.dataset_of(case), case.name) for case in cases)
+    return [
+        f"case name {name!r} is used {n} times"
+        for (_, name), n in counts.items()
+        if n > 1
+    ]
 
 
 def case_problems(cases: list[Case], registry: Registry) -> list[str]:
     per_case = [problem for case in cases for problem in _problems_for_case(case, registry)]
-    return _duplicate_case_name_problems(cases) + per_case
+    return _duplicate_case_name_problems(cases, registry) + per_case
 
 
 def validate_cases(cases: list[Case], registry: Registry) -> None:

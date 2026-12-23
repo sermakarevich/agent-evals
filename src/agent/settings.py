@@ -22,6 +22,7 @@ class AgentConfig:
     recursion_steps_multiplier: int = 3  # recursion limit added per allowed model step
     recursion_steps_margin: int = 4  # recursion limit added beyond the per-step allowance
     temperature: float = 0.0  # chat model sampling temperature
+    return_window_days: int = 30  # days after delivery during which an order can be refunded
     timeout_sec: int = 120  # chat model request timeout in seconds
     max_retries: int = 0  # chat model retries after a failed request
     agent_name: str = "shopdesk-agent"  # agent name recorded in ATIF trajectories

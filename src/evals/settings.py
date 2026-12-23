@@ -11,6 +11,10 @@ def _default_runs_dir() -> Path:
     return Path(__file__).resolve().parent.parent.parent / "runs"
 
 
+def _default_datasets_dir() -> Path:
+    return Path(__file__).resolve().parent.parent.parent / "datasets"
+
+
 @dataclass(frozen=True)
 class EvalConfig:
     default_repeats: int = 3  # repeat count when a run does not name one
@@ -26,3 +30,4 @@ class EvalConfig:
     default_tier: str = "auto"  # judge tier when the CLI does not name one
     default_dataset: str = "end_to_end"  # dataset when the CLI does not name one
     runs_dir: Path = field(default_factory=_default_runs_dir)  # run session folders
+    datasets_dir: Path = field(default_factory=_default_datasets_dir)  # YAML case folders at the repo root

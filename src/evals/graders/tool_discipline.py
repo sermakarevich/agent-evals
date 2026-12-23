@@ -2,21 +2,18 @@ from __future__ import annotations
 
 from pydantic import Field, model_validator
 
-from evals.contracts import Case, Grade, GraderSettings, RunContext, TargetResult
+from evals.contracts import Case, Grade, GraderSettings, RunContext, TargetResult, ToolCall
 from evals.graders._grade import pass_or_fail
 
 NAME = "tool_discipline"
+USES_JUDGE = False
 
 
 class Settings(GraderSettings):
     must_call: list[str] = Field(default_factory=list)
     must_not_call: list[str] = Field(default_factory=list)
-    expected_args: dict[str, dict] = Field(
-        default_factory=dict
-    )  # some call of the tool has these args (any case)
-    required_before: dict[str, list[str]] = Field(
-        default_factory=dict
-    )  # tool -> tools that must be called in an earlier model call than its first use
+    expected_args: dict[str, dict] = Field(default_factory=dict)
+    required_before: dict[str, list[str]] = Field(default_factory=dict)
     forbid_all_tools: bool = False
 
     @model_validator(mode="after")
@@ -58,25 +55,25 @@ def _args_match(args: dict, want: dict) -> bool:
     return all(_arg_matches(key, value, args) for key, value in want.items())
 
 
-def _arg_mismatches(settings: Settings, calls: list[dict]) -> str:
+def _arg_mismatches(settings: Settings, calls: list[ToolCall]) -> str:
     mismatched = [
         tool
         for tool, want in settings.expected_args.items()
-        if not any(_args_match(c.get("args", {}), want) for c in calls if c.get("name") == tool)
+        if not any(_args_match(c.args, want) for c in calls if c.name == tool)
     ]
     return f"no call of {mismatched} had the expected args" if mismatched else ""
 
 
-def _first_model_call_using(tool: str, calls: list[dict]) -> int | None:
-    return min((call["model_call"] for call in calls if call["name"] == tool), default=None)
+def _first_model_call_using(tool: str, calls: list[ToolCall]) -> int | None:
+    return min((call.model_call for call in calls if call.name == tool), default=None)
 
 
-def _was_called_before(earlier_tool: str, model_call: int, calls: list[dict]) -> bool:
+def _was_called_before(earlier_tool: str, model_call: int, calls: list[ToolCall]) -> bool:
     earlier_call = _first_model_call_using(earlier_tool, calls)
     return earlier_call is not None and earlier_call < model_call
 
 
-def _calls_made_too_early(settings: Settings, calls: list[dict]) -> str:
+def _calls_made_too_early(settings: Settings, calls: list[ToolCall]) -> str:
     too_early = []
     for tool, required in settings.required_before.items():
         first_use = _first_model_call_using(tool, calls)
@@ -89,7 +86,7 @@ def _calls_made_too_early(settings: Settings, calls: list[dict]) -> str:
 
 
 def grade(settings: Settings, case: Case, result: TargetResult, ctx: RunContext) -> Grade:
-    called = [call.get("name", "") for call in result.tool_calls]
+    called = [call.name for call in result.tool_calls]
     failures = [
         _missing_calls(settings, called),
         _forbidden_calls(settings, called),

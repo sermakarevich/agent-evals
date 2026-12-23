@@ -5,27 +5,28 @@ import sys
 from dataclasses import replace
 
 from agent.model import make_model
-from agent.settings import load_settings
+from agent.settings import AgentConfig, load_settings
 from evals.cases.selection import KNOWN_TIERS, any_case_uses_the_model, select_cases
 from evals.contracts import NO_MODEL, Case, RunOptions, RunResult
 from evals.discovery import get_registry
 from evals.fake_models.shopdesk import ShopDeskFakeModel
-from evals.judge_client import JudgeUnavailable
+from evals.judge_client import JudgeUnavailable, make_judge_client
 from evals.params import RunParams, agent_config_for, build_context, resolve_params
 from evals.registry import Registry
 from evals.reporting.console import (
     print_failures,
     print_results_table,
+    print_suite_checks,
     print_totals,
     verify_atif_trajectories,
 )
 from evals.reporting.listing import print_components
 from evals.reporting.rows import runs_by_case
 from evals.settings import EvalConfig
-from evals.suite import new_session_id, run_suite
+from evals.suite import new_session_id, run_suite, run_suite_checks
 
 OFFLINE_MODEL_NAME = "fake-shopdesk"
-_SUITE_OPTIONS = ("dataset", "cases", "target", "repeats", "tier")  # --once has no use for these
+_SUITE_OPTIONS = ("dataset", "cases", "target", "tag", "repeats", "tier")
 
 
 def _parse_args(eval_config: EvalConfig) -> argparse.Namespace:
@@ -36,6 +37,11 @@ def _parse_args(eval_config: EvalConfig) -> argparse.Namespace:
     )
     parser.add_argument("--cases", help="comma-separated case names")
     parser.add_argument("--target", help="only cases of this target")
+    parser.add_argument(
+        "--tag",
+        action="append",
+        help="only cases with this tag (repeatable or comma-separated; any listed tag matches)",
+    )
     parser.add_argument("--repeats", type=int, help="runs per case (same as --set repeats=N)")
     parser.add_argument(
         "--tier",
@@ -56,9 +62,17 @@ def _parse_args(eval_config: EvalConfig) -> argparse.Namespace:
     return parser.parse_args()
 
 
-def _params_from_args(args: argparse.Namespace) -> RunParams:
+def _params_from_args(
+    args: argparse.Namespace, eval_config: EvalConfig, agent_config: AgentConfig
+) -> RunParams:
     repeats = [f"repeats={args.repeats}"] if args.repeats is not None else []
-    return resolve_params(args.params, args.params_file, [*args.set, *repeats])
+    return resolve_params(
+        args.params,
+        args.params_file,
+        [*args.set, *repeats],
+        eval_config=eval_config,
+        agent_config=agent_config,
+    )
 
 
 def _given_or(default: str, value: str | None) -> str:
@@ -69,6 +83,13 @@ def _case_names(text: str | None) -> tuple[str, ...] | None:
     return None if text is None else tuple(name.strip() for name in text.split(","))
 
 
+def _tag_names(values: list[str] | None) -> tuple[str, ...] | None:
+    if not values:
+        return None
+    tags = tuple(tag.strip() for value in values for tag in value.split(",") if tag.strip())
+    return tags or None
+
+
 def _options_from_args(args: argparse.Namespace, eval_config: EvalConfig) -> RunOptions:
     return RunOptions(
         dataset=_given_or(eval_config.default_dataset, args.dataset),
@@ -76,24 +97,34 @@ def _options_from_args(args: argparse.Namespace, eval_config: EvalConfig) -> Run
         offline=args.offline,
         cases=_case_names(args.cases),
         target=args.target,
+        tags=_tag_names(args.tag),
     )
 
 
-def _live_model_and_params(params: RunParams) -> tuple[object, RunParams]:
-    settings = load_settings(agent_config_for(params))
+def _live_model_and_params(
+    params: RunParams, agent_config: AgentConfig
+) -> tuple[object, RunParams]:
+    settings = load_settings(agent_config_for(params, agent_config))
     overrides = {"model": params.model, "base_url": params.base_url}
     settings = replace(settings, **{key: value for key, value in overrides.items() if value})
     used = {"model": settings.model, "base_url": settings.base_url}
     return make_model(settings), params.model_copy(update=used)
 
 
-def _offline_model_and_params(params: RunParams) -> tuple[object, RunParams]:
+def _offline_model_and_params(
+    params: RunParams, agent_config: AgentConfig
+) -> tuple[object, RunParams]:
     used = {"model": OFFLINE_MODEL_NAME, "base_url": ""}
-    return ShopDeskFakeModel(), params.model_copy(update=used)
+    model = ShopDeskFakeModel(return_window_days=agent_config.return_window_days)
+    return model, params.model_copy(update=used)
 
 
-def _model_and_params(params: RunParams, *, offline: bool) -> tuple[object, RunParams]:
-    return _offline_model_and_params(params) if offline else _live_model_and_params(params)
+def _model_and_params(
+    params: RunParams, *, offline: bool, agent_config: AgentConfig
+) -> tuple[object, RunParams]:
+    if offline:
+        return _offline_model_and_params(params, agent_config)
+    return _live_model_and_params(params, agent_config)
 
 
 def _no_model_and_params(params: RunParams) -> tuple[None, RunParams]:
@@ -101,10 +132,14 @@ def _no_model_and_params(params: RunParams) -> tuple[None, RunParams]:
 
 
 def _model_and_params_for(
-    cases: list[Case], params: RunParams, options: RunOptions, registry: Registry
+    cases: list[Case],
+    params: RunParams,
+    options: RunOptions,
+    registry: Registry,
+    agent_config: AgentConfig,
 ) -> tuple[object, RunParams]:
     if any_case_uses_the_model(cases, registry):
-        return _model_and_params(params, offline=options.offline)
+        return _model_and_params(params, offline=options.offline, agent_config=agent_config)
     return _no_model_and_params(params)
 
 
@@ -120,12 +155,23 @@ def _reject_suite_options(args: argparse.Namespace) -> None:
 
 
 def _print_once_answer(
-    args: argparse.Namespace, eval_config: EvalConfig, registry: Registry
+    args: argparse.Namespace, eval_config: EvalConfig, agent_config: AgentConfig, registry: Registry
 ) -> int:
     _reject_blank_prompt(args.once)
     _reject_suite_options(args)
-    model, params = _model_and_params(_params_from_args(args), offline=args.offline)
-    ctx = build_context(model, session_id="once", params=params, eval_config=eval_config)
+    model, params = _model_and_params(
+        _params_from_args(args, eval_config, agent_config),
+        offline=args.offline,
+        agent_config=agent_config,
+    )
+    ctx = build_context(
+        model,
+        session_id="once",
+        params=params,
+        eval_config=eval_config,
+        agent_config=agent_config,
+        judge_client=None,
+    )
     full_turn = registry.targets["full_turn"]
     print(full_turn.invoke(full_turn.input(prompt=args.once), ctx).answer)
     return 0
@@ -141,44 +187,62 @@ def _reject_run_that_checked_nothing(results: list[RunResult]) -> None:
         raise ValueError("nothing was checked: every selected case was skipped")
 
 
-def _run_and_report(args: argparse.Namespace, eval_config: EvalConfig, registry: Registry) -> int:
+def _run_and_report(
+    args: argparse.Namespace, eval_config: EvalConfig, agent_config: AgentConfig, registry: Registry
+) -> int:
     options = _options_from_args(args, eval_config)
     cases = select_cases(options, registry)
-    model, params = _model_and_params_for(cases, _params_from_args(args), options, registry)
+    params = _params_from_args(args, eval_config, agent_config)
+    model, params = _model_and_params_for(cases, params, options, registry, agent_config)
+    judge_client = make_judge_client(
+        judge_model=params.judge.model,
+        judge_temperature=params.judge.temperature,
+        agent_config=agent_config_for(params, agent_config),
+        eval_config=eval_config,
+    )
     results, session_dir = run_suite(
         cases,
         model,
         options=options,
         registry=registry,
         eval_config=eval_config,
+        agent_config=agent_config,
+        judge_client=judge_client,
         runs_dir=eval_config.runs_dir,
         params=params,
         session_id=new_session_id(),
     )
+    check_grades = run_suite_checks(results, params, registry)
     print_results_table(results, params, eval_config)
     print_failures(results, eval_config)
     print_totals(results, params.pass_rule)
+    print_suite_checks(check_grades)
     bad_traces = verify_atif_trajectories(session_dir, results)
     print(f"summary: {session_dir / 'summary.md'}")
+    print(f"results: {session_dir / 'results.json'}")
     _reject_run_that_checked_nothing(results)
-    return 1 if _any_case_failed(results, params) or bad_traces else 0
+    any_check_failed = any(not grade.passed for grade in check_grades)
+    return 1 if _any_case_failed(results, params) or bad_traces or any_check_failed else 0
 
 
-def _main_with_args(args: argparse.Namespace, eval_config: EvalConfig) -> int:
+def _main_with_args(
+    args: argparse.Namespace, eval_config: EvalConfig, agent_config: AgentConfig
+) -> int:
     registry = get_registry()
     if args.list:
         print_components(registry)
         return 0
     if args.once is not None:
-        return _print_once_answer(args, eval_config, registry)
-    return _run_and_report(args, eval_config, registry)
+        return _print_once_answer(args, eval_config, agent_config, registry)
+    return _run_and_report(args, eval_config, agent_config, registry)
 
 
 def main() -> int:
     eval_config = EvalConfig()
+    agent_config = AgentConfig()
     args = _parse_args(eval_config)
     try:
-        return _main_with_args(args, eval_config)
+        return _main_with_args(args, eval_config, agent_config)
     except (ValueError, OSError, JudgeUnavailable) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

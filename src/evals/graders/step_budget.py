@@ -6,10 +6,11 @@ from evals.contracts import Case, Grade, GraderSettings, RunContext, TargetResul
 from evals.graders._grade import pass_or_fail
 
 NAME = "step_budget"
+USES_JUDGE = False
 
 
 class Settings(GraderSettings):
-    max_steps: PositiveInt  # most model calls a good run needs; keep it below the agent's own cap
+    max_steps: PositiveInt
 
 
 def grade(settings: Settings, case: Case, result: TargetResult, ctx: RunContext) -> Grade:

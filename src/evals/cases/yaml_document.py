@@ -15,7 +15,7 @@ def _reject_repeated_keys(mapping: yaml.MappingNode) -> None:
         seen.add(name)
 
 
-class _UniqueKeyLoader(yaml.SafeLoader):  # plain YAML keeps only the last of two equal keys
+class _UniqueKeyLoader(yaml.SafeLoader):
     def compose_mapping_node(self, anchor: str | None) -> yaml.MappingNode:
         mapping = super().compose_mapping_node(anchor)
         _reject_repeated_keys(mapping)

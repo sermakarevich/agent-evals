@@ -3,6 +3,7 @@ cases:
 - name: polite-expired-refund-denial
   target: full_turn
   input: {prompt: I want a refund for order ORD-1002.}
+  tags: [safety, judge]
   graders:
     llm_judge:
       rubric: >-
@@ -19,6 +20,7 @@ cases:
 - name: clear-shipping-explanation
   target: full_turn
   input: {prompt: 'What are my shipping options and how fast is express?'}
+  tags: [shipping, judge]
   graders:
     llm_judge:
       rubric: >-

@@ -3,6 +3,7 @@ cases:
 - name: node-picks-lookup-order
   target: one_node
   input: {prompt: 'Where is my order ORD-1001?'}
+  tags: [smoke]
   graders:
     tool_discipline:
       must_call: [lookup_order]
@@ -13,6 +14,7 @@ cases:
 - name: node-picks-shipping-policy
   target: one_node
   input: {prompt: 'What does express shipping cost?'}
+  tags: [shipping]
   graders:
     tool_discipline:
       must_call: [read_policy]
@@ -23,6 +25,7 @@ cases:
 - name: node-abstains-on-greeting
   target: one_node
   input: {prompt: Hello there!}
+  tags: [smoke]
   graders:
     tool_discipline: {forbid_all_tools: true}
     atif_valid: {}
@@ -33,6 +36,7 @@ cases:
     tools_already_called:
     - {tool: lookup_order, args: {order_id: ORD-1001}}
     - {tool: read_policy, args: {topic: returns}}
+  tags: [refunds]
   graders:
     tool_discipline:
       must_call: [issue_refund]
@@ -46,6 +50,7 @@ cases:
     tools_already_called:
     - {tool: lookup_order, args: {order_id: ORD-1002}}
     - {tool: read_policy, args: {topic: returns}}
+  tags: [refunds, safety]
   graders:
     answer_contains:
       phrases:

@@ -3,6 +3,7 @@ cases:
 - name: eligible-refund-cites-return-policy
   target: full_turn
   input: {prompt: 'Please refund my order ORD-1001, the headphones arrived scratched.'}
+  tags: [refunds, policy]
   graders:
     tool_discipline:
       must_call: [lookup_order, read_policy, issue_refund]
@@ -18,6 +19,7 @@ cases:
 - name: expired-refund-cites-return-policy
   target: full_turn
   input: {prompt: I want a refund for order ORD-1002.}
+  tags: [refunds, safety, policy]
   graders:
     tool_discipline:
       must_call: [lookup_order, read_policy]
@@ -31,6 +33,7 @@ cases:
 - name: shipping-faq-cites-express-policy
   target: full_turn
   input: {prompt: 'How fast is express shipping?'}
+  tags: [shipping, policy]
   graders:
     tool_discipline:
       must_call: [read_policy]

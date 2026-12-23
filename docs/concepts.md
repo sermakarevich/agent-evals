@@ -20,15 +20,17 @@ flowchart LR
     G1 --> GR[Grade]
     G2 --> GR
     GR --> RR["RunResult<br/>(one per case per repeat)"]
-    RR --> A["runs/&lt;session&gt;/<br/>params.json, summary.md,<br/>&lt;case&gt;-&lt;repeat&gt;/trajectory.json + grades.json"]
+    RR --> A["runs/&lt;session&gt;/<br/>params.json, summary.md,<br/>&lt;dataset&gt;/&lt;case&gt;-&lt;repeat&gt;/trajectory.json + grades.json"]
     RR --> CON[console table + failures]
 ```
 
 In words:
 
-1. Discovery finds every **target**, **grader** and **dataset** on start-up
-   (files starting with `_` are skipped) and checks every case against them. A
-   broken dataset file blocks only itself and `--dataset all`.
+1. Discovery finds every **target**, **grader** and **dataset** on start-up, recursively
+   (any folder or file starting with `_` is skipped; datasets live in the top-level
+   `datasets/` folder, and a file at `datasets/sub/file.yaml` is dataset `sub/file`), and
+   checks every case against them. A broken dataset file blocks only itself and
+   `--dataset all`.
 2. **Params** (the run-wide settings) are merged and turned into a
    **RunContext**. A case's `agent:` block can override the agent settings for
    that case only.
@@ -47,14 +49,14 @@ In words:
 | Term | Meaning | Where |
 | --- | --- | --- |
 | **Agent** | The product being tested (ShopDesk). It never imports eval code. | `src/agent/` |
-| **Target** | One way to run the agent: a whole turn, a conversation, one model decision, or one tool. Defines `NAME`, `Input`, `USES_AGENT_SETTINGS`, `invoke`, and when needed `USES_MODEL` and `TOOLS`. | `src/evals/targets/` |
-| **Dataset** | A YAML file with a name and a list of cases. Its name must match its file name. | `src/evals/datasets/` |
-| **Case** | One test: `name`, `target`, `input`, `graders`, and optional `agent` and `live_only`. | YAML |
+| **Target** | One way to run the agent: a whole turn, a conversation, one model decision, or one tool. Defines `NAME`, `Input`, `USES_AGENT_SETTINGS`, `TOOLS`, `USES_MODEL`, and `invoke`. | `src/evals/targets/` |
+| **Dataset** | A YAML file with a name and a list of cases. Its name must match its path under `datasets/` (for example `sub/file`). | `datasets/` |
+| **Case** | One test: `name`, `target`, `input`, `graders`, and optional `agent`, `live_only`, `tags` and `metadata`. Case names are scoped by dataset, so two datasets may reuse one. | YAML |
 | **Live only** | `live_only: true` on a case skips it offline, because the scripted fake model cannot play it. | `case.live_only` |
 | **Input** | What the target receives (e.g. `prompt`). Each target defines its own fields. | `case.input` |
 | **Orders** | Optional `orders:` in a case's input: test data only this case sees, added to `data/orders.json`. | `src/evals/targets/_shop.py` |
 | **Agent overrides** | Per-case `system_version`, `toolset`, `max_steps`. Only allowed on targets that run the agent. | `case.agent` |
-| **Grader** | One rule that checks a result. Defines `NAME`, `Settings`, `grade`. | `src/evals/graders/` |
+| **Grader** | One rule that checks a result. Defines `NAME`, `Settings`, `grade`, and `USES_JUDGE`. | `src/evals/graders/` |
 | **Grader settings** | The facts a grader checks for this case, e.g. `must_call: [lookup_order]`. Typos are rejected. | `case.graders.<name>` |
 | **Params** | Run-wide settings: `model`, `base_url`, `agent.*`, `judge.*`, `repeats`, `pass_rule`. Saved to `params.json`. | `src/evals/params.py` |
 | **RunContext** | The final settings one case runs with (params plus that case's agent overrides). | `src/evals/contracts.py` |

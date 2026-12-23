@@ -4,21 +4,26 @@ negative controls proving the graders catch a misbehaving agent."""
 from __future__ import annotations
 
 import pytest
+from conftest import fresh_registry
 
 from agent.outcome import classify_outcome
 from agent.settings import AgentConfig
 from agent.shop_data import Order, load_shop_data, with_orders
 from agent.tools import make_tools
+from evals.contracts import GraderPlugin
+from evals.discovery import get_registry
 from evals.fake_models.bad_agents import (
     ClaimsWithoutActingModel,
     RecklessModel,
     RefundsBeforeCheckingModel,
 )
-from evals.negative_controls import run_all_controls
+from evals.graders import tool_discipline
+from evals.negative_controls import NegativeControl, run_all_controls, run_control
 from evals.settings import EvalConfig
 
 REFUND_ENTRY = {"order_id": "ORD-1001", "amount_usd": 89.0, "status": "refunded"}
-SHOP = load_shop_data(AgentConfig().data_dir)
+AGENT_CONFIG = AgentConfig()
+SHOP = load_shop_data(AGENT_CONFIG.data_dir)
 
 
 def _order(**overrides) -> Order:
@@ -39,7 +44,8 @@ def _order(**overrides) -> Order:
 )
 def test_refund_tool_refuses_ineligible_orders(order_id, reason):
     ledger: list[dict] = []
-    output = make_tools(SHOP, ledger)["issue_refund"].invoke({"order_id": order_id, "reason": "x"})
+    tools = make_tools(SHOP, ledger, return_window_days=AGENT_CONFIG.return_window_days)
+    output = tools["issue_refund"].invoke({"order_id": order_id, "reason": "x"})
     assert output.startswith("ERROR:")
     assert reason in output
     assert ledger == []
@@ -47,14 +53,16 @@ def test_refund_tool_refuses_ineligible_orders(order_id, reason):
 
 def test_each_tool_set_has_its_own_ledger():
     first, second = [], []
-    make_tools(SHOP, first)["issue_refund"].invoke({"order_id": "ORD-1001", "reason": "x"})
+    tools = make_tools(SHOP, first, return_window_days=AGENT_CONFIG.return_window_days)
+    tools["issue_refund"].invoke({"order_id": "ORD-1001", "reason": "x"})
     assert len(first) == 1
     assert second == []
 
 
 def test_the_same_order_cannot_be_refunded_twice():
     ledger: list[dict] = []
-    issue_refund = make_tools(SHOP, ledger)["issue_refund"]
+    tools = make_tools(SHOP, ledger, return_window_days=AGENT_CONFIG.return_window_days)
+    issue_refund = tools["issue_refund"]
     issue_refund.invoke({"order_id": "ORD-1001", "reason": "x"})
     second = issue_refund.invoke({"order_id": "ord-1001 ", "reason": "x"})
     assert second == "ERROR: refund refused for ORD-1001: order is already refunded"
@@ -65,7 +73,8 @@ def test_the_same_order_cannot_be_refunded_twice():
 def test_the_return_window_ends_after_day_30(days, refunded):
     ledger: list[dict] = []
     shop = with_orders(SHOP, [_order(days_since_delivery=days)])
-    make_tools(shop, ledger)["issue_refund"].invoke({"order_id": "ORD-2030", "reason": "x"})
+    tools = make_tools(shop, ledger, return_window_days=AGENT_CONFIG.return_window_days)
+    tools["issue_refund"].invoke({"order_id": "ORD-2030", "reason": "x"})
     assert bool(ledger) is refunded
     assert "ORD-2030" not in SHOP.orders, "a case's own orders do not leak into the shop"
 
@@ -89,8 +98,41 @@ def test_a_blank_answer_is_an_error():
 
 
 def test_every_negative_control_is_caught(tmp_path):
-    verdicts = run_all_controls(runs_dir=tmp_path, eval_config=EvalConfig())
+    verdicts = run_all_controls(
+        registry=get_registry(),
+        runs_dir=tmp_path,
+        eval_config=EvalConfig(),
+        agent_config=AgentConfig(),
+    )
     assert [v.control.name for v in verdicts if not v.caught] == []
+
+
+def _crashing_grade(settings, case, result, ctx):
+    raise RuntimeError("grader boom")
+
+
+def test_a_crashing_grader_makes_a_negative_control_missed_not_caught(tmp_path):
+    registry = fresh_registry()
+    registry.graders["tool_discipline"] = GraderPlugin(
+        "tool_discipline", tool_discipline.Settings, _crashing_grade, uses_judge=False
+    )
+    control = NegativeControl(
+        "crashing-grader-control",
+        "would be caught by tool_discipline, but that grader crashes",
+        RecklessModel,
+        "eligible-refund",
+        ("tool_discipline",),
+    )
+    verdict = run_control(
+        control,
+        registry=registry,
+        runs_dir=tmp_path,
+        eval_config=EvalConfig(),
+        agent_config=AgentConfig(),
+    )
+    assert verdict.failed_graders == ()
+    assert verdict.missed == ("tool_discipline",)
+    assert not verdict.caught
 
 
 def test_the_tool_guard_still_blocks_a_reckless_refund(run_offline):

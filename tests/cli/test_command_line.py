@@ -63,6 +63,36 @@ def test_a_run_that_skipped_every_case_is_an_error(run_command, capsys):
     assert "polite-expired-refund-denial" in printed.out, "the table still says what was skipped"
 
 
+def test_tag_option_filters_cases_and_accepts_repeated_and_comma_values(run_command, tmp_path):
+    assert (
+        run_command("--offline", "--dataset", "end_to_end", "--tag", "smoke", "--repeats", "1") == 0
+    )
+    assert run_command(
+        "--offline",
+        "--dataset",
+        "end_to_end",
+        "--tag",
+        "shipping,policy",
+        "--tag",
+        "smoke",
+        "--repeats",
+        "1",
+    ) == 0
+    saved_by_tags = {
+        tuple(saved["tags"]): saved
+        for params_file in tmp_path.glob("*/params.json")
+        for saved in [json.loads(params_file.read_text())]
+    }
+    assert saved_by_tags[("smoke",)]["cases"] == [
+        "eligible-refund",
+        "expired-refund-denied",
+        "shipping-policy-faq",
+        "return-policy-faq",
+        "greeting-no-tool",
+    ]
+    assert "greeting-no-tool" in saved_by_tags[("shipping", "policy", "smoke")]["cases"]
+
+
 def test_tool_only_evals_run_live_without_an_api_key(run_command, tmp_path):
     assert run_command("--dataset", "tool_only", "--repeats", "1") == 0
     [params_file] = tmp_path.glob("*/params.json")
@@ -85,6 +115,7 @@ def test_once_prints_the_answer(run_command, capsys):
         ["--dataset", "all"],
         ["--cases", "x"],
         ["--target", "full_turn"],
+        ["--tag", "smoke"],
         ["--repeats", "1"],
         ["--tier", "auto"],
     ],

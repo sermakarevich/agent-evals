@@ -8,10 +8,12 @@ from evals.targets._shop import ShopInput
 
 NAME = "multi_turn"
 USES_AGENT_SETTINGS = True
+TOOLS = ("lookup_order", "read_policy", "issue_refund")
+USES_MODEL = True
 
 
 class Input(ShopInput):
-    turns: list[str] = Field(min_length=1)  # what the customer says, one message per turn
+    turns: list[str] = Field(min_length=1)
 
 
 def invoke(case_input: Input, ctx: RunContext) -> TargetResult:

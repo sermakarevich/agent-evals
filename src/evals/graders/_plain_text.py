@@ -2,11 +2,11 @@ from __future__ import annotations
 
 _PLAIN_PUNCTUATION = str.maketrans(
     {
-        "\u2018": "'",  # curly single quotes
+        "\u2018": "'",
         "\u2019": "'",
-        "\u201c": '"',  # curly double quotes
+        "\u201c": '"',
         "\u201d": '"',
-        "\u2010": "-",  # typographic hyphens and dashes
+        "\u2010": "-",
         "\u2011": "-",
         "\u2012": "-",
         "\u2013": "-",

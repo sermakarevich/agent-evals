@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from evals.registry import ALL_DATASETS
+from evals.settings import EvalConfig
 
 _VALID_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 _LEADING_DOCSTRING = re.compile(r'\A""".*?"""\n\n', re.DOTALL)
@@ -14,7 +15,7 @@ _LEADING_COMMENTS = re.compile(r"\A(#.*\n)+")
 
 @dataclass(frozen=True)
 class Kind:
-    folder: str
+    folder: str | None
     template: str
     suffix: str
     example_name: str
@@ -23,7 +24,8 @@ class Kind:
 KINDS = {
     "grader": Kind("graders", "_template.py", ".py", "latency_budget_example"),
     "target": Kind("targets", "_template.py", ".py", "shouting_customer_example"),
-    "dataset": Kind("datasets", "_template.yaml", ".yaml", "example_regression_suite"),
+    "check": Kind("checks", "_template.py", ".py", "no_errors_example"),
+    "dataset": Kind(None, "_template.yaml", ".yaml", "example_regression_suite"),
 }
 
 
@@ -51,10 +53,14 @@ def _renamed(text: str, kind: Kind, name: str) -> str:
     return text.replace("name: example-", f"name: {name.replace('_', '-')}-")
 
 
-def scaffold(kind_name: str, name: str, evals_dir: Path) -> Path:
+def _folder_for(kind: Kind, evals_dir: Path, datasets_dir: Path) -> Path:
+    return datasets_dir if kind.folder is None else evals_dir / kind.folder
+
+
+def scaffold(kind_name: str, name: str, evals_dir: Path, datasets_dir: Path) -> Path:
     _validate_name(name)
     kind = KINDS[kind_name]
-    folder = evals_dir / kind.folder
+    folder = _folder_for(kind, evals_dir, datasets_dir)
     destination = folder / f"{name}{kind.suffix}"
     if destination.exists():
         raise ValueError(f"{destination} already exists")
@@ -70,7 +76,7 @@ def main(argv: list[str]) -> int:
         print(f"usage: python -m evals.scaffold {{{'|'.join(KINDS)}}} <name>", file=sys.stderr)
         return 2
     try:
-        path = scaffold(argv[0], argv[1], _evals_directory())
+        path = scaffold(argv[0], argv[1], _evals_directory(), EvalConfig().datasets_dir)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

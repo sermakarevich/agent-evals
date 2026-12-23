@@ -33,8 +33,24 @@ def _reject_unknown_target(target: str | None, registry: Registry) -> None:
         raise ValueError(f"unknown target {target!r} (known: {sorted(registry.targets)})")
 
 
-def _reject_unknown_cases(wanted: tuple[str, ...], dataset: str, pool: list[Case]) -> None:
-    unknown = sorted(set(wanted) - {case.name for case in pool})
+def _qualified_name(dataset: str, case: Case) -> str:
+    return f"{dataset}/{case.name}"
+
+
+def _case_matches_wanted_name(wanted: str, dataset: str, case: Case) -> bool:
+    return wanted in (case.name, _qualified_name(dataset, case))
+
+
+def _reject_unknown_cases(
+    wanted: tuple[str, ...], dataset: str, pool: list[tuple[str, Case]]
+) -> None:
+    unknown = sorted(
+        name
+        for name in wanted
+        if not any(
+            _case_matches_wanted_name(name, pool_dataset, case) for pool_dataset, case in pool
+        )
+    )
     if unknown:
         raise ValueError(f"unknown cases {unknown} in dataset {dataset!r} (see --list)")
 
@@ -42,18 +58,41 @@ def _reject_unknown_cases(wanted: tuple[str, ...], dataset: str, pool: list[Case
 def _reject_empty_selection(selected: list[Case], options: RunOptions) -> None:
     if not selected:
         target = options.target or "any"
-        raise ValueError(f"no cases to run in dataset {options.dataset!r} for target {target!r}")
+        message = f"no cases to run in dataset {options.dataset!r} for target {target!r}"
+        if options.tags:
+            message += f" with tags {list(options.tags)}"
+        raise ValueError(message)
 
 
-def _cases_in(dataset: str, registry: Registry) -> list[Case]:
-    return registry.all_cases() if dataset == ALL_DATASETS else registry.datasets[dataset]
+def _cases_in(dataset: str, registry: Registry) -> list[tuple[str, Case]]:
+    if dataset == ALL_DATASETS:
+        return [
+            (name, case) for name in sorted(registry.datasets) for case in registry.datasets[name]
+        ]
+    return [(dataset, case) for case in registry.datasets[dataset]]
 
 
-def _cases_named(wanted: tuple[str, ...] | None, dataset: str, pool: list[Case]) -> list[Case]:
+def _cases_named(
+    wanted: tuple[str, ...] | None, dataset: str, pool: list[tuple[str, Case]]
+) -> list[tuple[str, Case]]:
     if wanted is None:
         return pool
     _reject_unknown_cases(wanted, dataset, pool)
-    return [case for case in pool if case.name in wanted]
+    return [
+        (pool_dataset, case)
+        for pool_dataset, case in pool
+        if any(_case_matches_wanted_name(name, pool_dataset, case) for name in wanted)
+    ]
+
+
+def _case_matches_any_tag(case: Case, tags: tuple[str, ...] | None) -> bool:
+    return not tags or any(tag in case.tags for tag in tags)
+
+
+def _cases_with_any_tag(
+    pool: list[tuple[str, Case]], tags: tuple[str, ...] | None
+) -> list[tuple[str, Case]]:
+    return [(dataset, case) for dataset, case in pool if _case_matches_any_tag(case, tags)]
 
 
 def select_cases(options: RunOptions, registry: Registry) -> list[Case]:
@@ -61,8 +100,10 @@ def select_cases(options: RunOptions, registry: Registry) -> list[Case]:
     _reject_unknown_dataset(options.dataset, registry)
     _reject_broken_datasets(options.dataset, registry)
     _reject_unknown_target(options.target, registry)
-    named = _cases_named(options.cases, options.dataset, _cases_in(options.dataset, registry))
-    selected = [case for case in named if options.target in (None, case.target)]
+    pool = _cases_in(options.dataset, registry)
+    named = _cases_named(options.cases, options.dataset, pool)
+    tagged = _cases_with_any_tag(named, options.tags)
+    selected = [case for _, case in tagged if options.target in (None, case.target)]
     _reject_empty_selection(selected, options)
     validate_cases(selected, registry)
     return selected

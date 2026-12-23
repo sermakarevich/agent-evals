@@ -10,7 +10,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-AGENT_DIR = Path(__file__).resolve().parent.parent / "src" / "agent"
+AGENT_DIR = Path(__file__).resolve().parent.parent.parent / "src" / "agent"
 SRC_DIR = AGENT_DIR.parent
 
 
