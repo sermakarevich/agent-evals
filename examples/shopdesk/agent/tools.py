@@ -62,9 +62,7 @@ def _read_policy_tool(shop: ShopData) -> BaseTool:
     return read_policy
 
 
-def _issue_refund_tool(
-    shop: ShopData, ledger: RefundLedger, return_window_days: int
-) -> BaseTool:
+def _issue_refund_tool(shop: ShopData, ledger: RefundLedger, return_window_days: int) -> BaseTool:
     @tool
     def issue_refund(order_id: str, reason: str) -> str:
         """Issue a refund for an eligible delivered order (recorded in the sandbox ledger)."""

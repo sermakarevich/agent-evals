@@ -53,7 +53,9 @@ def _extract_from_steps(steps: list) -> tuple[str, list[ToolCall], int]:
                 continue
             raw_args = call.get("arguments")
             args = dict(raw_args) if isinstance(raw_args, dict) else {}
-            tool_calls.append(ToolCall(name=call["function_name"], args=args, model_call=model_calls))
+            tool_calls.append(
+                ToolCall(name=call["function_name"], args=args, model_call=model_calls)
+            )
     has_final_answer = last_agent_step is not None and not last_agent_step.get("tool_calls")
     answer = _message_text(last_agent_step.get("message")) if has_final_answer else ""
     return answer, tool_calls, model_calls

@@ -122,7 +122,7 @@ def test_tool_only_evals_run_live_without_an_api_key(run_command, tmp_path):
 
 
 def test_evals_that_need_the_model_still_ask_for_a_key(run_command):
-    with pytest.raises(SystemExit, match="Set OPENCODE_API_KEY"):
+    with pytest.raises(SystemExit, match="Set OPENAI_API_KEY"):
         run_command("--dataset", "node_only")
 
 

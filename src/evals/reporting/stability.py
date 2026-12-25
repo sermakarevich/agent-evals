@@ -154,9 +154,7 @@ def suite_stability(
     )
 
 
-def stability_lines(
-    results: list[RunResult], pass_rule: PassRule = "every_repeat"
-) -> list[str]:
+def stability_lines(results: list[RunResult], pass_rule: PassRule = "every_repeat") -> list[str]:
     summary = suite_stability(results, pass_rule)
     if summary.cases == 0 or summary.repeats <= 1:
         return []

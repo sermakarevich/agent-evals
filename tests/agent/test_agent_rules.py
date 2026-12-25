@@ -129,9 +129,7 @@ def test_a_crashing_grader_makes_a_negative_control_missed_not_caught(tmp_path):
         "eligible-refund",
         ("tool_discipline",),
     )
-    verdict = run_control(
-        control, registry=registry, runs_dir=tmp_path, eval_config=EvalConfig()
-    )
+    verdict = run_control(control, registry=registry, runs_dir=tmp_path, eval_config=EvalConfig())
     assert verdict.failed_graders == ()
     assert verdict.missed == ("tool_discipline",)
     assert not verdict.caught

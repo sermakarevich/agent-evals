@@ -168,11 +168,7 @@ def _problems_for_case(case: Case, registry: Registry) -> list[str]:
 
 def _duplicate_case_name_problems(cases: list[Case], registry: Registry) -> list[str]:
     counts = Counter((registry.dataset_of(case), case.name) for case in cases)
-    return [
-        f"case name {name!r} is used {n} times"
-        for (_, name), n in counts.items()
-        if n > 1
-    ]
+    return [f"case name {name!r} is used {n} times" for (_, name), n in counts.items() if n > 1]
 
 
 def case_problems(cases: list[Case], registry: Registry) -> list[str]:

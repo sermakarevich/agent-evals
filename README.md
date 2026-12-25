@@ -140,4 +140,13 @@ just setup               # install dependencies
 just test                # unit & harness tests (no API key)
 just eval-negative       # verify graders catch bad-agent scripts across examples
 just ci                  # lint + tests + negative controls
+
+# Try a multi-eval trajectory replay and view the generated report (no API key)
+uv run python -m evals.runner --example shopdesk --dataset trajectory --target saved_trajectory --repeats 3
+just show-run
+
+# For live LLM evals, copy .env.example to .env and set OPENAI_API_KEY
+# (or any OpenAI-compatible OPENAI_BASE_URL / OPENAI_MODEL)
+cp .env.example .env
+just eval shopdesk
 ```

@@ -45,7 +45,7 @@ def _required_api_key_from_env() -> str:
     api_key = api_key_from_env()
     if not api_key:
         raise SystemExit(
-            "Set OPENCODE_API_KEY (or OPENAI_API_KEY) for live runs, or run `just test`."
+            "Set OPENAI_API_KEY (or OPENCODE_API_KEY) for live runs, or run `just test`."
         )
     return api_key
 
@@ -81,10 +81,10 @@ def load_llm_settings(config: LLMConfig) -> LLMSettings:
 
 
 def _default_headers(settings: LLMSettings) -> dict[str, str]:
-    return {
-        "x-opencode-session": f"agent-evals-{uuid.uuid4()}",
-        "User-Agent": f"agent-evals/{settings.config.client_version}",
-    }
+    headers = {"User-Agent": f"agent-evals/{settings.config.client_version}"}
+    if "opencode" in settings.base_url.lower():
+        headers["x-opencode-session"] = f"agent-evals-{uuid.uuid4()}"
+    return headers
 
 
 def make_model(settings: LLMSettings) -> BaseChatModel:

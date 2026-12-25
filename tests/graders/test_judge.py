@@ -50,9 +50,7 @@ def test_unit_scores_parse():
     assert llm_judge.parse_score("  SCORE: 0.25  \nREASON: weak")[0] == 0.25
 
 
-def test_judge_cases_are_skipped_without_an_explicit_judge_model(
-    run_offline, stub_judge_client
-):
+def test_judge_cases_are_skipped_without_an_explicit_judge_model(run_offline, stub_judge_client):
     results, _ = run_offline(
         "judge_demo", tier="auto", params=_judge_params(), judge_client=stub_judge_client
     )
@@ -98,14 +96,12 @@ def test_judge_uses_the_explicit_model_and_keeps_details_on_pass(
     assert all(r.passed for r in results)
     assert stub_judge_client.seen_messages
     grades = (
-        (session_dir / "judge_demo" / "polite-expired-refund-denial-0" / "grades.json").read_text()
-    )
+        session_dir / "judge_demo" / "polite-expired-refund-denial-0" / "grades.json"
+    ).read_text()
     assert '"judge_model": "judge-model"' in grades
     assert '"rubric_version": "v1"' in grades
     assert "polite and correct" in grades
-    judge_prompts = [
-        text for messages in stub_judge_client.seen_messages for _, text in messages
-    ]
+    judge_prompts = [text for messages in stub_judge_client.seen_messages for _, text in messages]
     assert any("REFERENCE ANSWER: Politely decline" in text for text in judge_prompts)
 
 

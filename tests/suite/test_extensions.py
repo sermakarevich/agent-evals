@@ -51,9 +51,7 @@ def prefix_grade(
 def test_custom_target_dataset_and_grader_run_without_harness_edits(run_offline):
     reg = fresh_registry()
     reg.register_target(
-        TargetPlugin(
-            "custom_echo", EchoInput, False, echo_invoke, tools=(), uses_model=False
-        )
+        TargetPlugin("custom_echo", EchoInput, False, echo_invoke, tools=(), uses_model=False)
     )
     reg.register_grader(
         GraderPlugin("custom_prefix", PrefixSettings, prefix_grade, uses_judge=False)

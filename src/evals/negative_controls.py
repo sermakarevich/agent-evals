@@ -63,9 +63,7 @@ def run_control(
     spec = registry.spec
     if spec is None:
         raise ValueError("registry must be bound to an AgentSpec")
-    options = RunOptions(
-        ALL_DATASETS, tier="fast", cases=(f"{control.dataset}/{control.case}",)
-    )
+    options = RunOptions(ALL_DATASETS, tier="fast", cases=(f"{control.dataset}/{control.case}",))
     params = default_run_params(spec=spec, eval_config=eval_config).model_copy(
         update={"model": control.name, "repeats": 1}
     )

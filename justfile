@@ -12,7 +12,7 @@ list example="shopdesk":
 run prompt example="shopdesk":
 	uv run python -m evals.runner --example {{quote(example)}} --once {{quote(prompt)}}
 
-# Unit & harness tests (no network, zero cost, fast CI gate)
+# Unit & harness tests (no network, zero cost)
 test:
 	uv run pytest -q
 
@@ -54,7 +54,7 @@ fmt:
 lint:
 	uv run ruff check src examples tests
 
-# Same checks as CI: sync, lint, tests, and negative controls
+# Full local check: sync, lint, tests, and negative controls
 ci:
 	uv sync --group dev
 	uv run ruff check src examples tests

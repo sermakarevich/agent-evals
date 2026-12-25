@@ -49,7 +49,9 @@ class HelpdeskFakeModel(BaseChatModel):
         seen = _tool_results(messages)
 
         if topic is None and _GREETING.search(combined):
-            return AIMessage(content="Hello! I can help with IT knowledge-base answers and tickets.")
+            return AIMessage(
+                content="Hello! I can help with IT knowledge-base answers and tickets."
+            )
 
         if topic is None:
             raise ValueError(f"fake helpdesk model has no script for {combined!r}")
@@ -61,7 +63,11 @@ class HelpdeskFakeModel(BaseChatModel):
             )
 
         wants_ticket = "ticket" in combined
-        if wants_ticket and "create_ticket" not in seen and "create_ticket" in self.bound_tool_names:
+        if (
+            wants_ticket
+            and "create_ticket" not in seen
+            and "create_ticket" in self.bound_tool_names
+        ):
             category = "network" if topic in ("vpn", "wifi") else "access"
             return AIMessage(
                 content="",

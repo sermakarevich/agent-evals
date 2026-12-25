@@ -98,7 +98,7 @@ def test_recursive_discovery_imports_only_leaf_modules_outside_private_segments(
         ("helpdesk", "trajectory"),
     ],
 )
-def test_builtin_datasets_pass_offline(run_offline, example, dataset):
+def test_builtin_datasets_pass_with_fake_models(run_offline, example, dataset):
     results, session_dir = run_offline(dataset, example=example)
     assert results
     assert all(r.passed for r in results), [(r.case, r.failures) for r in results if not r.passed]

@@ -217,9 +217,7 @@ def test_target_module_must_define_tools_and_uses_model():
         USES_AGENT_SETTINGS=False,
         invoke=lambda case_input, ctx: None,
     )
-    with pytest.raises(
-        ValueError, match=r"bare_target must define \['TOOLS', 'USES_MODEL'\]"
-    ):
+    with pytest.raises(ValueError, match=r"bare_target must define \['TOOLS', 'USES_MODEL'\]"):
         target_from_module(module)
 
 

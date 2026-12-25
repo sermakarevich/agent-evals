@@ -38,7 +38,9 @@ def _default_example(eval_config: EvalConfig) -> str:
 
 
 def _parse_args(eval_config: EvalConfig) -> argparse.Namespace:
-    examples = ", ".join(available_examples(eval_config.examples_dir)) or eval_config.default_example
+    examples = (
+        ", ".join(available_examples(eval_config.examples_dir)) or eval_config.default_example
+    )
     parser = argparse.ArgumentParser(description="Run multi-level agent evals.")
     parser.add_argument(
         "--example",

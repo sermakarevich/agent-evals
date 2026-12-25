@@ -51,7 +51,9 @@ def _result(calls: list[ToolCall], *, tokens: tuple[int, int] | None = None) -> 
                 "total_completion_tokens": tokens[1],
             }
         }
-    return TargetResult(answer="done", tool_calls=calls, model_calls=len(calls) + 1, trajectory=trajectory)
+    return TargetResult(
+        answer="done", tool_calls=calls, model_calls=len(calls) + 1, trajectory=trajectory
+    )
 
 
 def _case(target: str = "full_turn") -> Case:
@@ -185,7 +187,9 @@ def test_llm_judge_includes_formatted_trajectory_when_enabled():
         model_calls=4,
         trajectory=doc,
     )
-    settings = llm_judge.Settings(rubric="Check order and policy before refund.", include_trajectory=True)
+    settings = llm_judge.Settings(
+        rubric="Check order and policy before refund.", include_trajectory=True
+    )
     grade = llm_judge.grade(settings, _case(), result, ctx)
 
     assert grade.passed
