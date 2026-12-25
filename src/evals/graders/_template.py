@@ -10,7 +10,7 @@ A grader module defines exactly four things:
   needs no settings.
 - `grade(settings, case, result, ctx) -> Grade`.
 - `USES_JUDGE`: `False` for a rule check; `True` when grading calls an LLM, so
-  offline and fast runs skip its cases. A judge grader asks through
+  fast runs skip its cases. A judge grader asks through
   `evals.judge_client.ask_judge`.
 
 If your check needs something a target may not report (an outcome, a side

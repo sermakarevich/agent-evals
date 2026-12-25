@@ -1,0 +1,20 @@
+dataset: multi_turn
+cases:
+- name: vpn-follow-up-opens-ticket
+  target: multi_turn
+  input:
+    turns:
+    - My VPN will not connect.
+    - I restarted it and it still fails. Please open a ticket.
+  tags: [multi_turn]
+  graders:
+    answer_contains:
+      phrases: [ticket, TKT-101]
+    tool_discipline:
+      must_call: [search_kb, create_ticket]
+      required_before:
+        create_ticket: [search_kb]
+    outcome_label: {outcome: ticket_created}
+    ticket_ledger:
+      created_categories: [network]
+    atif_valid: {}

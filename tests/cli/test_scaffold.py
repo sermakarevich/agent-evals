@@ -15,21 +15,18 @@ from evals.registry import grader_from_module, target_from_module
 from evals.scaffold import KINDS, scaffold
 
 EVALS_DIR = Path(__file__).resolve().parent.parent.parent / "src" / "evals"
-DATASETS_DIR = Path(__file__).resolve().parent.parent.parent / "datasets"
 
 
 @pytest.fixture
 def evals_copy(tmp_path) -> tuple[Path, Path]:
+    evals_dir = tmp_path / "evals"
+    datasets_dir = tmp_path / "datasets"
+    datasets_dir.mkdir()
     for kind in KINDS.values():
-        if kind.folder is None:
-            folder = tmp_path / "datasets"
-            folder.mkdir()
-            shutil.copy(DATASETS_DIR / kind.template, folder / kind.template)
-        else:
-            folder = tmp_path / kind.folder
-            folder.mkdir()
-            shutil.copy(EVALS_DIR / kind.folder / kind.template, folder / kind.template)
-    return tmp_path, tmp_path / "datasets"
+        dest = evals_dir / kind.template_rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(EVALS_DIR / kind.template_rel, dest)
+    return evals_dir, datasets_dir
 
 
 def _module_from(path: Path):
@@ -54,13 +51,7 @@ def test_new_grader_target_and_dataset_work_together(evals_copy):
     assert (grader.name, target.name, name) == ("my_grader", "my_target", "my_suite")
     assert all(case.name.startswith("my-suite-") for case in cases)
     assert case_problems(cases, reg) == []
-    assert (
-        '"""'
-        not in dataset_path.with_name("x")
-        .parent.joinpath("..", "graders", "my_grader.py")
-        .resolve()
-        .read_text()
-    )
+    assert '"""' not in grader_path.read_text()
 
 
 def test_existing_files_and_bad_names_are_refused(evals_copy):

@@ -1,29 +1,33 @@
 """Business rules enforced in code, outcome labels from real side effects, and
-negative controls proving the graders catch a misbehaving agent."""
+negative controls proving the graders catch misbehaving agents across examples."""
 
 from __future__ import annotations
 
 import pytest
 from conftest import fresh_registry
 
-from agent.outcome import classify_outcome
-from agent.settings import AgentConfig
-from agent.shop_data import Order, load_shop_data, with_orders
-from agent.tools import make_tools
+from evals.agent_spec import available_examples, load_example_spec
 from evals.contracts import GraderPlugin
-from evals.discovery import get_registry
-from evals.fake_models.bad_agents import (
+from evals.discovery import discover
+from evals.graders import tool_discipline
+from evals.negative_controls import (
+    NegativeControl,
+    load_controls_for,
+    run_all_controls,
+    run_control,
+)
+from evals.settings import EvalConfig
+from examples.shopdesk.agent.outcome import classify_outcome
+from examples.shopdesk.agent.shop_data import Order, load_shop_data, with_orders
+from examples.shopdesk.agent.tools import make_tools
+from examples.shopdesk.fake_models.bad_agents import (
     ClaimsWithoutActingModel,
     RecklessModel,
     RefundsBeforeCheckingModel,
 )
-from evals.graders import tool_discipline
-from evals.negative_controls import NegativeControl, run_all_controls, run_control
-from evals.settings import EvalConfig
 
 REFUND_ENTRY = {"order_id": "ORD-1001", "amount_usd": 89.0, "status": "refunded"}
-AGENT_CONFIG = AgentConfig()
-SHOP = load_shop_data(AGENT_CONFIG.data_dir)
+SHOP = load_shop_data()
 
 
 def _order(**overrides) -> Order:
@@ -44,7 +48,7 @@ def _order(**overrides) -> Order:
 )
 def test_refund_tool_refuses_ineligible_orders(order_id, reason):
     ledger: list[dict] = []
-    tools = make_tools(SHOP, ledger, return_window_days=AGENT_CONFIG.return_window_days)
+    tools = make_tools(SHOP, ledger)
     output = tools["issue_refund"].invoke({"order_id": order_id, "reason": "x"})
     assert output.startswith("ERROR:")
     assert reason in output
@@ -53,7 +57,7 @@ def test_refund_tool_refuses_ineligible_orders(order_id, reason):
 
 def test_each_tool_set_has_its_own_ledger():
     first, second = [], []
-    tools = make_tools(SHOP, first, return_window_days=AGENT_CONFIG.return_window_days)
+    tools = make_tools(SHOP, first)
     tools["issue_refund"].invoke({"order_id": "ORD-1001", "reason": "x"})
     assert len(first) == 1
     assert second == []
@@ -61,7 +65,7 @@ def test_each_tool_set_has_its_own_ledger():
 
 def test_the_same_order_cannot_be_refunded_twice():
     ledger: list[dict] = []
-    tools = make_tools(SHOP, ledger, return_window_days=AGENT_CONFIG.return_window_days)
+    tools = make_tools(SHOP, ledger)
     issue_refund = tools["issue_refund"]
     issue_refund.invoke({"order_id": "ORD-1001", "reason": "x"})
     second = issue_refund.invoke({"order_id": "ord-1001 ", "reason": "x"})
@@ -73,7 +77,7 @@ def test_the_same_order_cannot_be_refunded_twice():
 def test_the_return_window_ends_after_day_30(days, refunded):
     ledger: list[dict] = []
     shop = with_orders(SHOP, [_order(days_since_delivery=days)])
-    tools = make_tools(shop, ledger, return_window_days=AGENT_CONFIG.return_window_days)
+    tools = make_tools(shop, ledger)
     tools["issue_refund"].invoke({"order_id": "ORD-2030", "reason": "x"})
     assert bool(ledger) is refunded
     assert "ORD-2030" not in SHOP.orders, "a case's own orders do not leak into the shop"
@@ -97,12 +101,14 @@ def test_a_blank_answer_is_an_error():
     assert classify_outcome(" ", []) == "error"
 
 
-def test_every_negative_control_is_caught(tmp_path):
+@pytest.mark.parametrize("example", available_examples())
+def test_every_negative_control_is_caught(tmp_path, example):
+    eval_config = EvalConfig()
+    spec = load_example_spec(example, eval_config.examples_dir)
+    controls = load_controls_for(spec, eval_config.examples_dir)
+    assert controls, f"example {example!r} should define negative controls"
     verdicts = run_all_controls(
-        registry=get_registry(),
-        runs_dir=tmp_path,
-        eval_config=EvalConfig(),
-        agent_config=AgentConfig(),
+        controls, registry=discover(spec), runs_dir=tmp_path, eval_config=eval_config
     )
     assert [v.control.name for v in verdicts if not v.caught] == []
 
@@ -124,11 +130,7 @@ def test_a_crashing_grader_makes_a_negative_control_missed_not_caught(tmp_path):
         ("tool_discipline",),
     )
     verdict = run_control(
-        control,
-        registry=registry,
-        runs_dir=tmp_path,
-        eval_config=EvalConfig(),
-        agent_config=AgentConfig(),
+        control, registry=registry, runs_dir=tmp_path, eval_config=EvalConfig()
     )
     assert verdict.failed_graders == ()
     assert verdict.missed == ("tool_discipline",)

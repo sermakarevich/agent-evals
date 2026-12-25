@@ -1,0 +1,5 @@
+{
+  "vpn": "Restart the VPN client and reconnect via SSO. If the error persists, open a network ticket.",
+  "password": "Reset your password at id.company.internal using MFA. No ticket is required.",
+  "wifi": "Forget CorpWiFi and reconnect with your company certificate. Open a network ticket if blocked."
+}

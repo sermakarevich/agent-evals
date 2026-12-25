@@ -1,0 +1,15 @@
+# Template dataset copied by `just new dataset <name> [example]`.
+# Run `just list` to see available targets, graders, and settings.
+dataset: example_regression_suite
+cases:
+- name: example-greeting
+  target: full_turn
+  input: {prompt: 'Hi! What can you help me with?'}
+  tags: [example]
+  graders:
+    answer_contains:
+      phrases: [help]
+    tool_discipline:
+      forbid_all_tools: true
+    step_budget: {max_steps: 1}
+    atif_valid: {}

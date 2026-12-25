@@ -9,8 +9,8 @@ from conftest import fresh_registry
 from langchain_core.messages import AIMessage
 
 from evals.contracts import Case, RunResult
-from evals.fake_models.bad_agents import RunawayLoopModel
-from evals.fake_models.shopdesk import ShopDeskFakeModel
+from examples.shopdesk.fake_models.bad_agents import RunawayLoopModel
+from examples.shopdesk.fake_models.shopdesk import ShopDeskFakeModel
 
 PASSES_ALWAYS = {"atif_valid": {}}
 
@@ -111,11 +111,11 @@ def test_a_case_can_bring_its_own_orders(run_case):
         "amount_usd": 40,
         "status": "in_transit",
     }
-    result, _, trace = run_case(_one_decision(orders=[order]))
+    result, _, trace = run_case(_one_decision(fixtures={"orders": [order]}))
     assert "Desk Lamp" in trace["steps"][1]["observation"]["results"][0]["content"]
     assert result.passed
 
 
 def test_a_mistake_in_a_cases_own_order_is_reported(run_case):
-    with pytest.raises(ValueError, match=r"input\.orders\.0\.item: Field required"):
-        run_case(_one_decision(orders=[{"order_id": "ORD-7", "status": "delivered"}]))
+    with pytest.raises(ValueError, match=r"input\.fixtures\.orders\.0\.item: Field required"):
+        run_case(_one_decision(fixtures={"orders": [{"order_id": "ORD-7", "status": "delivered"}]}))

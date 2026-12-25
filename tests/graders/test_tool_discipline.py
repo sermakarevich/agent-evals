@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from agent.settings import AgentConfig
+from evals.agent_spec import load_example_spec
 from evals.contracts import Case, TargetResult, ToolCall
 from evals.graders import tool_discipline
 from evals.params import RunParams, build_context
@@ -13,10 +13,10 @@ from evals.settings import EvalConfig
 CASE = Case(name="c", target="full_turn", graders={"tool_discipline": {"must_call": ["x"]}})
 CTX = build_context(
     None,
+    spec=load_example_spec("shopdesk"),
     session_id="s",
     params=RunParams(),
     eval_config=EvalConfig(),
-    agent_config=AgentConfig(),
     judge_client=None,
 )
 

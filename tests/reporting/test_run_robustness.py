@@ -10,7 +10,6 @@ import pytest
 from conftest import fresh_registry
 from langchain_core.messages import AIMessage
 
-from agent.message_reading import final_answer_in
 from evals.contracts import (
     Case,
     GraderPlugin,
@@ -19,12 +18,13 @@ from evals.contracts import (
     TargetPlugin,
     TargetResult,
 )
-from evals.fake_models.bad_agents import RunawayLoopModel
-from evals.fake_models.shopdesk import ShopDeskFakeModel
 from evals.graders import _template as latency
+from evals.messages import final_answer_in
 from evals.params import RunParams
 from evals.reporting.artifacts import run_folder, trajectory_file
 from evals.reporting.console import verify_atif_trajectories
+from examples.shopdesk.fake_models.bad_agents import RunawayLoopModel
+from examples.shopdesk.fake_models.shopdesk import ShopDeskFakeModel
 
 
 def _crash(case_input, ctx):
@@ -210,7 +210,7 @@ def test_every_target_reports_how_long_it_took(run_offline, target):
     assert results[0].failures[latency.NAME].endswith("budget 20ms")
 
 
-def _offline_only_suite(**case_fields):
+def _unscripted_suite(**case_fields):
     reg = fresh_registry()
     fields = {
         "name": "unscripted",
@@ -223,13 +223,11 @@ def _offline_only_suite(**case_fields):
 
 
 def test_a_prompt_the_fake_model_cannot_play_says_what_to_do(run_offline):
-    results, _ = run_offline("unscripted", registry=_offline_only_suite())
-    assert "no script for 'Where is my parcel?': set `live_only: true`" in results[0].error
-
-
-def test_live_only_cases_are_skipped_offline(run_offline):
-    results, _ = run_offline("unscripted", registry=_offline_only_suite(live_only=True))
-    assert results[0].skip_reason == "live only"
+    results, _ = run_offline("unscripted", registry=_unscripted_suite())
+    assert (
+        "no script for 'Where is my parcel?': add a reply in examples/shopdesk/fake_models/shopdesk.py"
+        in results[0].error
+    )
 
 
 def test_a_blank_last_reply_is_not_replaced_by_an_earlier_one():

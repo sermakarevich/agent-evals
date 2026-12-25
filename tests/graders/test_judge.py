@@ -8,10 +8,11 @@ from __future__ import annotations
 import pytest
 from langchain_core.messages import AIMessage
 
-from agent.settings import AgentConfig
+from evals.agent_spec import load_example_spec
 from evals.contracts import Case, TargetResult
 from evals.graders import llm_judge
 from evals.judge_client import JudgeUnavailable, ask_judge, make_judge_client
+from evals.llm import LLMConfig
 from evals.params import RunParams, build_context
 from evals.settings import EvalConfig
 
@@ -53,7 +54,7 @@ def test_judge_cases_are_skipped_without_an_explicit_judge_model(
     run_offline, stub_judge_client
 ):
     results, _ = run_offline(
-        "judge_demo", tier="auto", params=_judge_params(), offline=False, judge_client=stub_judge_client
+        "judge_demo", tier="auto", params=_judge_params(), judge_client=stub_judge_client
     )
     assert all(r.skipped and r.skip_reason == "no judge.model set" for r in results)
     assert stub_judge_client.seen_messages == []
@@ -65,23 +66,22 @@ def test_full_tier_fails_without_an_explicit_judge_model(run_offline, stub_judge
             "judge_demo",
             tier="full",
             params=_judge_params(),
-            offline=False,
             judge_client=stub_judge_client,
         )
     assert stub_judge_client.seen_messages == []
 
 
-def test_offline_never_calls_the_judge_even_with_a_key_and_a_judge_model(
+def test_fast_tier_never_calls_the_judge_even_with_a_key_and_a_judge_model(
     run_offline, stub_judge_client, monkeypatch
 ):
     monkeypatch.setenv("OPENCODE_API_KEY", "test-key")
     results, _ = run_offline(
         "judge_demo",
-        tier="auto",
+        tier="fast",
         params=_judge_params("judge-model"),
         judge_client=stub_judge_client,
     )
-    assert {r.skip_reason for r in results} == {"offline runs never call the judge"}
+    assert {r.skip_reason for r in results} == {"tier fast skips judge"}
     assert stub_judge_client.seen_messages == []
 
 
@@ -93,7 +93,6 @@ def test_judge_uses_the_explicit_model_and_keeps_details_on_pass(
         "judge_demo",
         tier="auto",
         params=_judge_params("judge-model"),
-        offline=False,
         judge_client=stub_judge_client,
     )
     assert all(r.passed for r in results)
@@ -114,10 +113,10 @@ def _judge_context(judge_client):
     params = _judge_params("judge-model")
     return build_context(
         None,
+        spec=load_example_spec("shopdesk"),
         session_id="s",
         params=params,
         eval_config=EvalConfig(),
-        agent_config=AgentConfig(),
         judge_client=judge_client,
     )
 
@@ -151,7 +150,7 @@ def test_judge_factory_uses_the_openai_endpoint_when_only_an_openai_key_is_set(m
     client = make_judge_client(
         judge_model="judge-model",
         judge_temperature=0.0,
-        agent_config=AgentConfig(),
+        llm_config=LLMConfig(),
         eval_config=EvalConfig(),
     )
     assert client is not None

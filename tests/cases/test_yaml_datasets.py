@@ -5,12 +5,15 @@ from pathlib import Path
 import pytest
 import yaml
 
+from evals.agent_spec import load_example_spec
 from evals.cases.loader import load_dataset
 from evals.contracts import Case
 from evals.discovery import discover, get_registry
-from evals.settings import EvalConfig
 
-DATASETS_DIR = Path(__file__).resolve().parent.parent.parent / "datasets"
+SHOPDESK_DATASETS_DIR = load_example_spec("shopdesk").datasets_dir
+TEMPLATE_PATH = (
+    Path(__file__).resolve().parent.parent.parent / "src" / "evals" / "cases" / "_template.yaml"
+)
 BUILTIN_DATASETS = {
     "end_to_end",
     "judge_demo",
@@ -42,13 +45,12 @@ def _load(tmp_path: Path, document: object) -> tuple[str, list[Case]]:
 
 
 def test_all_yaml_datasets_are_discovered_and_the_template_is_not():
-    registry = get_registry()
+    registry = get_registry("shopdesk")
     assert registry.broken_datasets == {}
     assert set(registry.datasets) >= BUILTIN_DATASETS
     assert all(registry.datasets.values()), "every dataset has at least one case"
-    assert (DATASETS_DIR / "_template.yaml").is_file()
-    assert EvalConfig().datasets_dir == DATASETS_DIR
-    assert not (DATASETS_DIR.parent / "src" / "evals" / "datasets").exists()
+    assert TEMPLATE_PATH.is_file()
+    assert SHOPDESK_DATASETS_DIR.is_dir()
     assert "example_regression_suite" not in registry.datasets
 
 
@@ -85,7 +87,7 @@ def test_nested_datasets_are_discovered_by_their_relative_path(tmp_path):
     (tmp_path / "_ignored.yaml").write_text(
         yaml.safe_dump(_valid_document() | {"dataset": "_ignored"}), encoding="utf-8"
     )
-    registry = discover(tmp_path)
+    registry = discover(load_example_spec("shopdesk"), tmp_path)
     assert set(registry.datasets) == {"top", "sub/nested"}
     assert registry.broken_datasets == {}
     assert [case.name for case in registry.datasets["sub/nested"]] == ["nested-case"]

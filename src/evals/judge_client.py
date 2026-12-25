@@ -3,9 +3,9 @@ from __future__ import annotations
 from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 
-from agent.message_reading import text_of
-from agent.settings import AgentConfig, api_key_from_env, base_url_from_env
 from evals.contracts import RunContext
+from evals.llm import LLMConfig, api_key_from_env, base_url_from_env
+from evals.messages import text_of
 from evals.settings import EvalConfig
 
 
@@ -25,7 +25,7 @@ def make_judge_client(
     *,
     judge_model: str,
     judge_temperature: float,
-    agent_config: AgentConfig,
+    llm_config: LLMConfig,
     eval_config: EvalConfig,
 ) -> BaseChatModel | None:
     if missing_judge_prerequisite(judge_model):
@@ -33,7 +33,7 @@ def make_judge_client(
     return ChatOpenAI(
         model=judge_model,
         api_key=api_key_from_env(),
-        base_url=base_url_from_env(agent_config),
+        base_url=base_url_from_env(llm_config),
         temperature=judge_temperature,
         timeout=eval_config.judge_timeout_sec,
         max_retries=eval_config.judge_max_retries,

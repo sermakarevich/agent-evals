@@ -6,12 +6,12 @@ from pathlib import Path
 from rich.console import Console
 from rich.table import Table
 
-from agent.trace.check import validate_atif
 from evals.contracts import Grade, RunResult
 from evals.params import RunParams
 from evals.reporting.artifacts import run_folder, trajectory_file
 from evals.reporting.rows import case_row, failure_lines, runs_by_case, totals_lines
 from evals.settings import EvalConfig, PassRule
+from evals.trace.check import validate_atif
 
 CONSOLE_COLUMNS = ("case", "result", "model calls", "answer / error")
 _TABLE_CHARS_PER_COLUMN = 3

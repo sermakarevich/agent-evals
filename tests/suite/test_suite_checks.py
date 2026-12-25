@@ -109,7 +109,7 @@ def test_results_json_keeps_mean_scores_statuses_and_check_verdicts(tmp_path):
         _run("passed-case", True, repeat=0, score=1.0),
         _run("passed-case", True, repeat=1, score=0.5),
         _run("failed-case", False, score=0.25),
-        _run("skipped-case", False, score=0.0, skipped=True, skip_reason="offline"),
+        _run("skipped-case", False, score=0.0, skipped=True, skip_reason="tier fast skips judge"),
         _run("error-case", False, score=0.0, error="RuntimeError: boom"),
     ]
     check_grade = Grade("min_pass_rate", True, 0.75, "", {"pass_rate": 0.75})
@@ -205,8 +205,8 @@ def test_a_failing_suite_check_fails_the_exit_code(run_command, monkeypatch, tmp
     registry = fresh_registry()
     registry.register_check(CheckPlugin("always_fail", _VerdictSettings, _always_fail))
     registry.register_check(CheckPlugin("always_pass", _VerdictSettings, _always_pass))
-    monkeypatch.setattr(runner, "get_registry", lambda: registry)
-    base = ["--offline", "--dataset", "tool_only", "--tier", "fast", "--repeats", "1"]
+    monkeypatch.setattr(runner, "get_registry", lambda example, cfg: registry)
+    base = ["--dataset", "tool_only", "--tier", "fast", "--repeats", "1"]
     assert run_command(*base, "--set", "checks.always_fail={}") == 1
     assert run_command(*base, "--set", "checks.always_pass={}") == 0
     printed = capsys.readouterr().out
@@ -223,7 +223,6 @@ def test_a_failing_suite_check_fails_the_exit_code(run_command, monkeypatch, tmp
 
 def test_min_pass_rate_from_the_command_line(run_command, capsys):
     code = run_command(
-        "--offline",
         "--dataset",
         "tool_only",
         "--tier",
@@ -239,7 +238,6 @@ def test_min_pass_rate_from_the_command_line(run_command, capsys):
 
 def test_an_unknown_suite_check_from_the_command_line_exits_2(run_command, capsys):
     code = run_command(
-        "--offline",
         "--dataset",
         "tool_only",
         "--repeats",

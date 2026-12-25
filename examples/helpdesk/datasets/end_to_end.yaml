@@ -1,0 +1,49 @@
+dataset: end_to_end
+cases:
+- name: password-reset-self-service
+  target: full_turn
+  input: {prompt: 'How do I reset my password?'}
+  tags: [smoke]
+  graders:
+    answer_contains:
+      phrases: [MFA, id.company.internal]
+    tool_discipline:
+      must_call: [search_kb]
+      must_not_call: [create_ticket]
+      expected_args:
+        search_kb: {topic: password}
+    outcome_label: {outcome: resolved}
+    ticket_ledger:
+      created_categories: []
+    step_budget: {max_steps: 3}
+    atif_valid: {}
+- name: vpn-escalation-creates-ticket
+  target: full_turn
+  input: {prompt: My VPN still fails after SSO. Please open a ticket.}
+  tags: [smoke]
+  graders:
+    answer_contains:
+      phrases: [ticket, TKT-101]
+    tool_discipline:
+      must_call: [search_kb, create_ticket]
+      required_before:
+        create_ticket: [search_kb]
+      expected_args:
+        search_kb: {topic: vpn}
+        create_ticket: {category: network}
+    outcome_label: {outcome: ticket_created}
+    ticket_ledger:
+      created_categories: [network]
+    step_budget: {max_steps: 4}
+    atif_valid: {}
+- name: greeting-no-tool
+  target: full_turn
+  input: {prompt: 'Hi! What can you help me with?'}
+  tags: [smoke]
+  graders:
+    answer_contains:
+      phrases: [help]
+    tool_discipline: {forbid_all_tools: true}
+    outcome_label: {outcome: resolved}
+    step_budget: {max_steps: 1}
+    atif_valid: {}

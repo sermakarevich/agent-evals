@@ -7,9 +7,9 @@ import json
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from agent.trace.build import to_atif
-from agent.trace.check import validate_atif
-from agent.trace.schema import SCHEMA_VERSION
+from evals.trace.build import to_atif
+from evals.trace.check import validate_atif
+from evals.trace.schema import SCHEMA_VERSION
 
 
 def test_all_offline_runs_emit_valid_atif(run_offline):

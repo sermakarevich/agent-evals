@@ -13,10 +13,8 @@ jobs:
       - name: Install dependencies
         run: uv sync --group dev
       - name: Lint
-        run: uv run ruff check src tests
+        run: uv run ruff check src examples tests
       - name: Test
         run: uv run pytest -q
-      - name: Offline evals (harness smoke test)
-        run: uv run python -m evals.runner --offline --dataset all --tier fast --repeats 1
       - name: Negative controls (bad agents must be caught)
-        run: uv run python -m evals.negative_controls
+        run: uv run python -m evals.negative_controls --example all

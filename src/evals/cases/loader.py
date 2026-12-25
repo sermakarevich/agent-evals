@@ -4,9 +4,9 @@ from pathlib import Path
 
 from pydantic import Field, ValidationError
 
-from agent.validation_errors import validation_error_lines
 from evals.cases.yaml_document import read_yaml
 from evals.contracts import Case, StrictModel
+from evals.validation_errors import validation_error_lines
 
 
 class DatasetFile(StrictModel):

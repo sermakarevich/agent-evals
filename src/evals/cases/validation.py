@@ -5,10 +5,10 @@ from collections.abc import Callable
 
 from pydantic import BaseModel, ValidationError
 
-from agent.validation_errors import validation_error_lines
 from evals.contracts import Case, GraderPlugin
-from evals.params import AgentOverrides
+from evals.params import AgentOverrides, validate_agent_choices
 from evals.registry import Registry
+from evals.validation_errors import validation_error_lines
 
 CaseCheck = Callable[[Case, Registry], list[str]]
 
@@ -37,8 +37,52 @@ def _check_input_fits_target(case: Case, registry: Registry) -> list[str]:
     return _problems_fitting(registry.targets[case.target].input, case.input, "input")
 
 
+def _check_input_fixtures(case: Case, registry: Registry) -> list[str]:
+    fixtures = case.input.get("fixtures")
+    if not fixtures or not isinstance(fixtures, dict) or registry.spec is None:
+        return []
+    fixture_model = registry.spec.fixture_model
+    if fixture_model is None:
+        return [f"input.fixtures: agent {registry.spec.name!r} does not accept fixtures"]
+    return _problems_fitting(fixture_model, fixtures, "input.fixtures")
+
+
+def _input_tool_names(case: Case) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    if isinstance(case.input.get("tool"), str):
+        found.append(("input.tool", case.input["tool"]))
+    called = case.input.get("tools_already_called")
+    if isinstance(called, list):
+        for index, item in enumerate(called):
+            if isinstance(item, dict) and isinstance(item.get("tool"), str):
+                found.append((f"input.tools_already_called.{index}.tool", item["tool"]))
+    return found
+
+
+def _check_input_tools_exist(case: Case, registry: Registry) -> list[str]:
+    if case.target not in registry.targets:
+        return []
+    tools = registry.tools_for(case.target)
+    return [
+        f"{where}: unknown tool {name!r} (known: {list(tools)})"
+        for where, name in _input_tool_names(case)
+        if name not in tools
+    ]
+
+
 def _check_agent_overrides_are_valid(case: Case, registry: Registry) -> list[str]:
-    return _problems_fitting(AgentOverrides, case.agent, "agent")
+    problems = _problems_fitting(AgentOverrides, case.agent, "agent")
+    if problems or not case.agent or registry.spec is None:
+        return problems
+    overrides = AgentOverrides.model_validate(case.agent)
+    return [
+        f"agent: {problem}"
+        for problem in validate_agent_choices(
+            system_version=overrides.system_version,
+            toolset=overrides.toolset,
+            spec=registry.spec,
+        )
+    ]
 
 
 def _agent_overrides_are_ignored_by_target(case: Case, registry: Registry) -> bool:
@@ -67,6 +111,17 @@ def _check_grader_settings_fit(case: Case, registry: Registry) -> list[str]:
     ]
 
 
+def _check_outcome_label_is_known(case: Case, registry: Registry) -> list[str]:
+    if "outcome_label" not in case.graders or registry.spec is None:
+        return []
+    settings = case.graders["outcome_label"]
+    outcome = settings.get("outcome") if isinstance(settings, dict) else None
+    if isinstance(outcome, str) and outcome not in registry.spec.outcomes:
+        known = list(registry.spec.outcomes)
+        return [f"graders.outcome_label.outcome: unknown outcome {outcome!r} (known: {known})"]
+    return []
+
+
 def _tools_named_in(settings: dict, grader: GraderPlugin) -> set[str]:
     try:
         return grader.settings.model_validate(settings).tool_names()
@@ -77,7 +132,7 @@ def _tools_named_in(settings: dict, grader: GraderPlugin) -> set[str]:
 def _check_target_has_the_tools_graders_name(case: Case, registry: Registry) -> list[str]:
     if case.target not in registry.targets:
         return []
-    tools = registry.targets[case.target].tools
+    tools = registry.tools_for(case.target)
     unknown = {
         name: sorted(_tools_named_in(case.graders[name], grader) - set(tools))
         for name, grader in _known_graders_of(case, registry).items()
@@ -92,10 +147,13 @@ def _check_target_has_the_tools_graders_name(case: Case, registry: Registry) -> 
 CASE_CHECKS: tuple[CaseCheck, ...] = (
     _check_target_exists,
     _check_input_fits_target,
+    _check_input_fixtures,
+    _check_input_tools_exist,
     _check_agent_overrides_are_valid,
     _check_target_reads_agent_overrides,
     _check_graders_exist,
     _check_grader_settings_fit,
+    _check_outcome_label_is_known,
     _check_target_has_the_tools_graders_name,
 )
 

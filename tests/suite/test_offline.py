@@ -1,24 +1,30 @@
-"""Offline harness tests: every eval level with zero network calls."""
+"""Harness tests: every eval level across examples with zero network calls."""
 
 from __future__ import annotations
 
 import importlib
 import json
 import sys
+from dataclasses import replace
 
 import pytest
 
-from agent.model import make_model
-from agent.settings import AgentConfig, load_settings
+from evals.agent_spec import available_examples, load_example_spec
 from evals.contracts import Case
 from evals.discovery import _modules_in, get_registry
 from evals.judge_client import JudgeUnavailable
-from evals.params import RunParams, agent_config_for, default_run_params, resolve_params
+from evals.llm import load_llm_settings, make_model
+from evals.params import (
+    RunParams,
+    default_run_params,
+    llm_config_for,
+    resolve_params,
+)
 from evals.settings import EvalConfig
 
 
 def test_registry_discovers_builtin_components_but_not_the_templates():
-    reg = get_registry()
+    reg = get_registry("shopdesk")
     assert set(reg.targets) >= {"full_turn", "multi_turn", "one_node", "one_tool"}
     assert set(reg.graders) >= {
         "answer_contains",
@@ -33,6 +39,10 @@ def test_registry_discovers_builtin_components_but_not_the_templates():
     }
     assert "shouting_customer_example" not in reg.targets
     assert "latency_budget_example" not in reg.graders
+
+    helpdesk = get_registry("helpdesk")
+    assert "ticket_ledger" in helpdesk.graders
+    assert "refund_ledger" not in helpdesk.graders
 
 
 def test_recursive_discovery_imports_only_leaf_modules_outside_private_segments(
@@ -66,10 +76,21 @@ def test_recursive_discovery_imports_only_leaf_modules_outside_private_segments(
 
 
 @pytest.mark.parametrize(
-    "dataset", ["end_to_end", "multi_turn", "node_only", "tool_only", "policy_regression"]
+    ("example", "dataset"),
+    [
+        ("shopdesk", "end_to_end"),
+        ("shopdesk", "multi_turn"),
+        ("shopdesk", "node_only"),
+        ("shopdesk", "tool_only"),
+        ("shopdesk", "policy_regression"),
+        ("helpdesk", "end_to_end"),
+        ("helpdesk", "multi_turn"),
+        ("helpdesk", "node_only"),
+        ("helpdesk", "tool_only"),
+    ],
 )
-def test_builtin_datasets_pass_offline(run_offline, dataset):
-    results, session_dir = run_offline(dataset)
+def test_builtin_datasets_pass_offline(run_offline, example, dataset):
+    results, session_dir = run_offline(dataset, example=example)
     assert results
     assert all(r.passed for r in results), [(r.case, r.failures) for r in results if not r.passed]
     assert (session_dir / "params.json").is_file()
@@ -81,10 +102,11 @@ def _most_model_calls_possible(case: Case) -> int:
     return case.agent.get("max_steps", RunParams().agent.max_steps) * len(turns)
 
 
-def test_every_step_budget_is_tighter_than_the_agents_own_cap():
+@pytest.mark.parametrize("example", available_examples())
+def test_every_step_budget_is_tighter_than_the_agents_own_cap(example):
     cannot_fail = [
         case.name
-        for case in get_registry().all_cases()
+        for case in get_registry(example).all_cases()
         if "step_budget" in case.graders
         and case.graders["step_budget"]["max_steps"] >= _most_model_calls_possible(case)
     ]
@@ -98,14 +120,13 @@ def test_run_wide_toolset_none_fails_tool_requiring_cases(run_offline):
 
 
 def test_dotted_params_override_reaches_the_run(run_offline):
-    """Plumbing only: the fake model ignores the system prompt, so this proves
-    `--set` values reach the run and its artifacts, not that v2 behaves better."""
+    spec = load_example_spec("shopdesk")
     params = resolve_params(
         None,
         None,
         ["agent.system_version=v2", "agent.max_steps=4", "repeats=1"],
+        spec=spec,
         eval_config=EvalConfig(),
-        agent_config=AgentConfig(),
     )
     results, session_dir = run_offline("end_to_end", params=params)
     assert all(r.passed for r in results)
@@ -123,28 +144,28 @@ def test_params_file_says_which_cases_ran(run_offline):
     saved = json.loads((session_dir / "params.json").read_text())
     assert saved["dataset"] == "tool_only"
     assert saved["cases"] == ["lookup-valid-order"]
-    assert (saved["target"], saved["tier"], saved["offline"]) == (None, "fast", True)
+    assert (saved["target"], saved["tier"]) == (None, "fast")
+    assert "offline" not in saved
 
 
 def test_temperature_is_a_run_setting_that_reaches_the_live_model(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    spec = load_example_spec("shopdesk")
     params = resolve_params(
-        None, None, ["agent.temperature=0.7"], eval_config=EvalConfig(), agent_config=AgentConfig()
+        None, None, ["agent.temperature=0.7"], spec=spec, eval_config=EvalConfig()
     )
-    model = make_model(load_settings(agent_config_for(params, AgentConfig())))
+    model = make_model(load_llm_settings(llm_config_for(params, spec)))
     assert model.temperature == 0.7
 
 
 def test_run_param_defaults_come_from_the_supplied_configs():
     eval_config = EvalConfig(default_repeats=1, default_judge_temperature=0.5)
-    agent_config = AgentConfig(max_steps=9)
-    params = resolve_params(
-        None, None, [], eval_config=eval_config, agent_config=agent_config
-    )
+    spec = replace(load_example_spec("shopdesk"), default_max_steps=9)
+    params = resolve_params(None, None, [], spec=spec, eval_config=eval_config)
     assert params.repeats == 1
     assert params.judge.temperature == 0.5
     assert params.agent.max_steps == 9
-    defaults = default_run_params(eval_config=eval_config, agent_config=agent_config)
+    defaults = default_run_params(spec=spec, eval_config=eval_config)
     assert defaults.repeats == 1
     assert defaults.agent.max_steps == 9
 
@@ -163,20 +184,18 @@ def test_run_param_defaults_come_from_the_supplied_configs():
     ],
 )
 def test_bad_params_are_rejected(sets, message):
+    spec = load_example_spec("shopdesk")
     with pytest.raises(ValueError, match=message):
-        resolve_params(
-            None, None, sets, eval_config=EvalConfig(), agent_config=AgentConfig()
-        )
+        resolve_params(None, None, sets, spec=spec, eval_config=EvalConfig())
 
 
 def test_an_unknown_prompt_version_in_the_environment_is_rejected(monkeypatch):
+    spec = load_example_spec("shopdesk")
     monkeypatch.setenv("PROMPT_VERSION", "v9")
     with pytest.raises(ValueError, match="unknown system_version 'v9'"):
-        resolve_params(None, None, [], eval_config=EvalConfig(), agent_config=AgentConfig())
+        resolve_params(None, None, [], spec=spec, eval_config=EvalConfig())
     monkeypatch.setenv("PROMPT_VERSION", " ")
-    params = resolve_params(
-        None, None, [], eval_config=EvalConfig(), agent_config=AgentConfig()
-    )
+    params = resolve_params(None, None, [], spec=spec, eval_config=EvalConfig())
     assert params.agent.system_version == "v1"
 
 

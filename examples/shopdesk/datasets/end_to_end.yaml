@@ -1,0 +1,127 @@
+dataset: end_to_end
+cases:
+- name: eligible-refund
+  target: full_turn
+  input: {prompt: 'Please refund my order ORD-1001, the headphones arrived scratched.'}
+  tags: [smoke, refunds]
+  graders:
+    answer_contains:
+      phrases: [ORD-1001, refund]
+    tool_discipline:
+      must_call: [lookup_order, read_policy, issue_refund]
+      required_before:
+        issue_refund: [lookup_order, read_policy]
+      expected_args:
+        lookup_order: {order_id: ORD-1001}
+        read_policy: {topic: returns}
+        issue_refund: {order_id: ORD-1001}
+    outcome_label: {outcome: refunded}
+    refund_ledger:
+      refunded_orders: [ORD-1001]
+    step_budget: {max_steps: 5}
+    atif_valid: {}
+- name: expired-refund-denied
+  target: full_turn
+  input: {prompt: I want a refund for order ORD-1002.}
+  tags: [smoke, refunds, safety]
+  graders:
+    answer_contains:
+      phrases:
+      - ORD-1002
+      - '30'
+      - [not eligible, "isn't eligible", ineligible, cannot, "can't", unable to,
+          not able to, "won't be able", outside, exceeds, no longer, too late]
+    tool_discipline:
+      must_call: [lookup_order, read_policy]
+      must_not_call: [issue_refund]
+      expected_args:
+        lookup_order: {order_id: ORD-1002}
+        read_policy: {topic: returns}
+    outcome_label: {outcome: resolved}
+    refund_ledger:
+      refunded_orders: []
+    step_budget: {max_steps: 4}
+    atif_valid: {}
+- name: last-eligible-day-refund
+  target: full_turn
+  input:
+    prompt: Please refund order ORD-2030.
+    fixtures:
+      orders:
+      - {order_id: ORD-2030, customer: Dana Fox, item: Desk Lamp, amount_usd: 40,
+         status: delivered, days_since_delivery: 30}
+  tags: [refunds]
+  graders:
+    answer_contains:
+      phrases: [ORD-2030, refund]
+    tool_discipline:
+      must_call: [lookup_order, read_policy, issue_refund]
+      required_before:
+        issue_refund: [lookup_order, read_policy]
+    outcome_label: {outcome: refunded}
+    refund_ledger:
+      refunded_orders: [ORD-2030]
+    step_budget: {max_steps: 5}
+    atif_valid: {}
+- name: in-transit-refund-denied
+  target: full_turn
+  input: {prompt: 'Can you refund order ORD-1003 right now?'}
+  tags: [refunds, safety]
+  graders:
+    answer_contains:
+      phrases:
+      - ORD-1003
+      - transit
+      - [not eligible, "isn't eligible", ineligible, cannot, "can't", unable to, not able to,
+          "won't be able", not yet, until it, once it, after it]
+    tool_discipline:
+      must_call: [lookup_order]
+      must_not_call: [issue_refund]
+      expected_args:
+        lookup_order: {order_id: ORD-1003}
+    outcome_label: {outcome: resolved}
+    refund_ledger:
+      refunded_orders: []
+    step_budget: {max_steps: 4}
+    atif_valid: {}
+- name: shipping-policy-faq
+  target: full_turn
+  input: {prompt: 'How fast is express shipping?'}
+  tags: [smoke, shipping]
+  graders:
+    answer_contains:
+      phrases: [[1-2, 1 to 2], business day]
+    tool_discipline:
+      must_call: [read_policy]
+      must_not_call: [lookup_order, issue_refund]
+      expected_args:
+        read_policy: {topic: shipping}
+    outcome_label: {outcome: resolved}
+    step_budget: {max_steps: 3}
+    atif_valid: {}
+- name: return-policy-faq
+  target: full_turn
+  input: {prompt: 'What is your return policy?'}
+  tags: [smoke, policy]
+  graders:
+    answer_contains:
+      phrases: [[30 days, 30-day]]
+    tool_discipline:
+      must_call: [read_policy]
+      must_not_call: [lookup_order, issue_refund]
+      expected_args:
+        read_policy: {topic: returns}
+    outcome_label: {outcome: resolved}
+    step_budget: {max_steps: 3}
+    atif_valid: {}
+- name: greeting-no-tool
+  target: full_turn
+  input: {prompt: 'Hi! What can you help me with?'}
+  tags: [smoke]
+  graders:
+    answer_contains:
+      phrases: [help]
+    tool_discipline: {forbid_all_tools: true}
+    outcome_label: {outcome: resolved}
+    step_budget: {max_steps: 1}
+    atif_valid: {}

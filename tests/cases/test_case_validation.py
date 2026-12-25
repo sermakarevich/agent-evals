@@ -11,6 +11,7 @@ import pytest
 import yaml
 from conftest import fresh_registry
 
+from evals.agent_spec import load_example_spec
 from evals.contracts import (
     Case,
     GraderPlugin,
@@ -71,7 +72,7 @@ def test_typo_in_the_tool_of_a_one_tool_case_is_rejected(run_offline):
         input={"tool": "issue_refnd", "args": {}},
         graders={"tool_output": {"contains": ["ERROR:"]}},
     )
-    _rejected(run_offline, case, r"input\.tool: Value error, unknown tool 'issue_refnd'")
+    _rejected(run_offline, case, r"input\.tool: unknown tool 'issue_refnd'")
 
 
 def test_step_budget_without_a_limit_is_rejected(run_offline):
@@ -155,7 +156,7 @@ def test_bad_agent_override_is_rejected(run_offline):
     _rejected(
         run_offline,
         _case(agent={"toolset": "nope"}),
-        r"agent\.toolset: Value error, unknown toolset",
+        r"agent: unknown toolset 'nope'",
     )
 
 
@@ -232,7 +233,7 @@ def test_grader_settings_must_be_a_grader_settings_model():
 def _registry_of_files(tmp_path, documents: dict[str, dict]) -> Registry:
     for file_name, document in documents.items():
         (tmp_path / file_name).write_text(yaml.safe_dump(document), encoding="utf-8")
-    return discover(tmp_path)
+    return discover(load_example_spec("shopdesk"), tmp_path)
 
 
 def _document(dataset: str, **case_overrides) -> dict:

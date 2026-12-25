@@ -5,7 +5,6 @@ from __future__ import annotations
 from conftest import fresh_registry
 from langchain_core.messages import AIMessage, HumanMessage
 
-from agent.trace.build import to_atif
 from evals.contracts import (
     Case,
     Grade,
@@ -16,6 +15,7 @@ from evals.contracts import (
     TargetPlugin,
     TargetResult,
 )
+from evals.trace.build import to_atif
 
 
 class EchoInput(TargetInput):

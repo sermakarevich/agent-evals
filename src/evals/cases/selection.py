@@ -117,29 +117,21 @@ def _needs_judge(case: Case, registry: Registry) -> bool:
     return any(registry.graders[name].uses_judge for name in case.graders)
 
 
-def _why_judge_cannot_run(options: RunOptions, judge_model: str) -> str:
-    if options.offline:
-        return "offline runs never call the judge"
-    return missing_judge_prerequisite(judge_model)
-
-
 def require_judge_for_full_tier(
     cases: list[Case], options: RunOptions, judge_model: str, registry: Registry
 ) -> None:
     judged = sorted(case.name for case in cases if _needs_judge(case, registry))
-    why = _why_judge_cannot_run(options, judge_model)
+    why = missing_judge_prerequisite(judge_model)
     if options.tier == "full" and judged and why:
         raise JudgeUnavailable(
-            f"tier full cannot run judge-graded cases {judged}: {why}. It needs a live run, "
+            f"tier full cannot run judge-graded cases {judged}: {why}. It needs "
             "OPENCODE_API_KEY or OPENAI_API_KEY, and --set judge.model=<model>"
         )
 
 
 def skip_reason(case: Case, options: RunOptions, judge_model: str, registry: Registry) -> str:
-    if case.live_only and options.offline:
-        return "live only"
     if not _needs_judge(case, registry):
         return ""
     if options.tier == "fast":
         return "tier fast skips judge"
-    return _why_judge_cannot_run(options, judge_model)
+    return missing_judge_prerequisite(judge_model)

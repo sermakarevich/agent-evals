@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import pkgutil
 from functools import lru_cache
 from pathlib import Path
 from types import ModuleType
 
+from evals.agent_spec import default_example_name, load_example_spec
 from evals.cases.loader import load_dataset
 from evals.cases.validation import validate_cases
+from evals.contracts import AgentSpec
 from evals.registry import Registry, check_from_module, grader_from_module, target_from_module
 from evals.settings import EvalConfig
 
-DATASETS_DIR = EvalConfig().datasets_dir
 _DATASET_SUFFIXES = (".yaml", ".yml")
 
 
@@ -33,7 +35,27 @@ def _path_has_a_private_segment(path: Path, root: Path) -> bool:
     return any(part.startswith("_") for part in path.relative_to(root).parts)
 
 
+def _modules_in_dir(directory: Path, prefix: str) -> list[ModuleType]:
+    if not directory.is_dir():
+        return []
+    modules: list[ModuleType] = []
+    for path in sorted(directory.rglob("*.py")):
+        if _path_has_a_private_segment(path, directory):
+            continue
+        rel = ".".join(path.relative_to(directory).with_suffix("").parts)
+        mod_name = f"{prefix}.{rel}"
+        mod_spec = importlib.util.spec_from_file_location(mod_name, path)
+        if mod_spec is None or mod_spec.loader is None:
+            continue
+        module = importlib.util.module_from_spec(mod_spec)
+        mod_spec.loader.exec_module(module)
+        modules.append(module)
+    return modules
+
+
 def _dataset_files_in(directory: Path) -> list[Path]:
+    if not directory.is_dir():
+        return []
     return [
         path
         for path in sorted(directory.rglob("*"))
@@ -72,19 +94,31 @@ def _register_dataset_file_or_record_why_not(
         )
 
 
-def discover(datasets_dir: Path) -> Registry:
-    registry = Registry()
-    for module in _modules_in("evals.targets"):
+def discover(spec: AgentSpec, datasets_dir: Path | None = None) -> Registry:
+    registry = Registry(spec=spec)
+    for module in (
+        *_modules_in("evals.targets"),
+        *_modules_in_dir(spec.root_dir / "targets", f"_example_{spec.name}_targets"),
+    ):
         registry.register_target(target_from_module(module))
-    for module in _modules_in("evals.graders"):
+    for module in (
+        *_modules_in("evals.graders"),
+        *_modules_in_dir(spec.root_dir / "graders", f"_example_{spec.name}_graders"),
+    ):
         registry.register_grader(grader_from_module(module))
-    for module in _modules_in("evals.checks"):
+    for module in (
+        *_modules_in("evals.checks"),
+        *_modules_in_dir(spec.root_dir / "checks", f"_example_{spec.name}_checks"),
+    ):
         registry.register_check(check_from_module(module))
-    for path in _dataset_files_in(datasets_dir):
-        _register_dataset_file_or_record_why_not(path, datasets_dir, registry)
+    resolved_datasets_dir = datasets_dir if datasets_dir is not None else spec.datasets_dir
+    for path in _dataset_files_in(resolved_datasets_dir):
+        _register_dataset_file_or_record_why_not(path, resolved_datasets_dir, registry)
     return registry
 
 
-@lru_cache(maxsize=1)
-def get_registry() -> Registry:
-    return discover(EvalConfig().datasets_dir)
+@lru_cache(maxsize=16)
+def get_registry(example_name: str | None = None) -> Registry:
+    config = EvalConfig()
+    name = example_name or config.default_example or default_example_name(config.examples_dir)
+    return discover(load_example_spec(name, config.examples_dir))

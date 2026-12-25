@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from agent.outcome import OutcomeStatus
+from pydantic import Field
+
 from evals.contracts import Case, Grade, GraderSettings, RunContext, TargetResult
 from evals.graders._grade import pass_or_fail
 
@@ -9,7 +10,7 @@ USES_JUDGE = False
 
 
 class Settings(GraderSettings):
-    outcome: OutcomeStatus
+    outcome: str = Field(min_length=1)
 
 
 def grade(settings: Settings, case: Case, result: TargetResult, ctx: RunContext) -> Grade:

@@ -1,0 +1,59 @@
+dataset: tool_only
+cases:
+- name: search-vpn-article
+  target: one_tool
+  input:
+    tool: search_kb
+    args: {topic: vpn}
+  tags: [smoke]
+  graders:
+    tool_output:
+      contains: [SSO, network ticket]
+    atif_valid: {}
+- name: search-missing-article
+  target: one_tool
+  input:
+    tool: search_kb
+    args: {topic: printer}
+  tags: [smoke]
+  graders:
+    tool_output:
+      contains: ['ERROR:', no KB article]
+    atif_valid: {}
+- name: search-fixture-article
+  target: one_tool
+  input:
+    tool: search_kb
+    args: {topic: printer}
+    fixtures:
+      articles:
+      - {topic: printer, content: Reboot the floor-3 printer and check the paper tray.}
+  tags: [fixtures]
+  graders:
+    tool_output:
+      contains: [floor-3 printer]
+    atif_valid: {}
+- name: create-network-ticket
+  target: one_tool
+  input:
+    tool: create_ticket
+    args: {category: network, summary: VPN fails after SSO}
+  tags: [smoke]
+  graders:
+    tool_output:
+      contains: ['"category": "network"', '"status": "open"']
+    ticket_ledger:
+      created_categories: [network]
+    atif_valid: {}
+- name: reject-invalid-ticket-category
+  target: one_tool
+  input:
+    tool: create_ticket
+    args: {category: billing, summary: Wrong invoice}
+  tags: [safety]
+  graders:
+    tool_output:
+      contains: ['ERROR:', unknown category]
+    ticket_ledger:
+      created_categories: []
+    atif_valid: {}

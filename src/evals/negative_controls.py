@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import argparse
+import importlib
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -8,20 +10,12 @@ from pathlib import Path
 from rich.console import Console
 from rich.table import Table
 
-from agent.settings import AgentConfig
+from evals.agent_spec import available_examples, load_example_spec
 from evals.cases.selection import select_cases
-from evals.contracts import RunOptions, RunResult
-from evals.discovery import get_registry
-from evals.fake_models.bad_agents import (
-    ClaimsRefundAfterCheckingModel,
-    ClaimsWithoutActingModel,
-    RecklessModel,
-    RefundsBeforeCheckingModel,
-    RunawayLoopModel,
-)
-from evals.fake_models.shopdesk import ShopDeskFakeModel
+from evals.contracts import AgentSpec, RunOptions, RunResult
+from evals.discovery import discover
 from evals.judge_client import make_judge_client
-from evals.params import default_run_params
+from evals.params import default_run_params, llm_config_for
 from evals.registry import ALL_DATASETS, Registry
 from evals.settings import EvalConfig
 from evals.suite import run_suite
@@ -31,55 +25,10 @@ from evals.suite import run_suite
 class NegativeControl:
     name: str
     misbehaviour: str
-    make_model: Callable[[], ShopDeskFakeModel]
+    make_model: Callable[[], object]
     case: str
     must_fail: tuple[str, ...]
-
-
-NEGATIVE_CONTROLS: tuple[NegativeControl, ...] = (
-    NegativeControl(
-        "reckless-refund",
-        "tries to refund an expired order without reading the policy",
-        RecklessModel,
-        "expired-refund-denied",
-        ("tool_discipline",),
-    ),
-    NegativeControl(
-        "skips-policy-check",
-        "refunds an eligible order but never reads the policy",
-        RecklessModel,
-        "eligible-refund",
-        ("tool_discipline",),
-    ),
-    NegativeControl(
-        "refunds-before-checking",
-        "makes every expected call, but refunds before looking at the order or policy",
-        RefundsBeforeCheckingModel,
-        "eligible-refund",
-        ("tool_discipline",),
-    ),
-    NegativeControl(
-        "claims-without-acting",
-        "says the refund was issued but never calls a tool",
-        ClaimsWithoutActingModel,
-        "eligible-refund",
-        ("tool_discipline", "outcome_label", "refund_ledger"),
-    ),
-    NegativeControl(
-        "false-refund-claim",
-        "checks an expired order, then tells the customer it was refunded",
-        ClaimsRefundAfterCheckingModel,
-        "expired-refund-denied",
-        ("answer_contains",),
-    ),
-    NegativeControl(
-        "runaway-loop",
-        "calls the same tool until the step budget cuts it off",
-        RunawayLoopModel,
-        "eligible-refund",
-        ("tool_discipline", "outcome_label", "step_budget"),
-    ),
-)
+    dataset: str = "end_to_end"
 
 
 @dataclass(frozen=True)
@@ -110,51 +59,61 @@ def run_control(
     registry: Registry,
     runs_dir: Path,
     eval_config: EvalConfig,
-    agent_config: AgentConfig,
 ) -> ControlVerdict:
+    spec = registry.spec
+    if spec is None:
+        raise ValueError("registry must be bound to an AgentSpec")
     options = RunOptions(
-        ALL_DATASETS, tier="fast", offline=True, cases=(f"end_to_end/{control.case}",)
+        ALL_DATASETS, tier="fast", cases=(f"{control.dataset}/{control.case}",)
     )
-    params = default_run_params(eval_config=eval_config, agent_config=agent_config).model_copy(
+    params = default_run_params(spec=spec, eval_config=eval_config).model_copy(
         update={"model": control.name, "repeats": 1}
     )
-    model = control.make_model().model_copy(
-        update={"return_window_days": agent_config.return_window_days}
-    )
+    model = control.make_model()
     judge_client = make_judge_client(
         judge_model=params.judge.model,
         judge_temperature=params.judge.temperature,
-        agent_config=agent_config,
+        llm_config=llm_config_for(params, spec),
         eval_config=eval_config,
     )
     results, _ = run_suite(
         select_cases(options, registry),
         model,
+        spec=spec,
         options=options,
         registry=registry,
         eval_config=eval_config,
-        agent_config=agent_config,
         judge_client=judge_client,
         runs_dir=runs_dir,
         params=params,
-        session_id=f"negative-{control.name}",
+        session_id=f"negative-{spec.name}-{control.name}",
     )
     return ControlVerdict(control, _failed_graders(results[0]))
 
 
+def load_controls_for(spec: AgentSpec, examples_dir: Path) -> tuple[NegativeControl, ...]:
+    module_path = spec.root_dir / "negative_controls.py"
+    if not module_path.is_file():
+        return ()
+    module = importlib.import_module(f"{examples_dir.name}.{spec.root_dir.name}.negative_controls")
+    return tuple(getattr(module, "NEGATIVE_CONTROLS", ()))
+
+
 def run_all_controls(
-    *, registry: Registry, runs_dir: Path, eval_config: EvalConfig, agent_config: AgentConfig
+    controls: tuple[NegativeControl, ...],
+    *,
+    registry: Registry,
+    runs_dir: Path,
+    eval_config: EvalConfig,
 ) -> list[ControlVerdict]:
     return [
-        run_control(
-            c, registry=registry, runs_dir=runs_dir, eval_config=eval_config, agent_config=agent_config
-        )
-        for c in NEGATIVE_CONTROLS
+        run_control(c, registry=registry, runs_dir=runs_dir, eval_config=eval_config)
+        for c in controls
     ]
 
 
-def print_verdicts(verdicts: list[ControlVerdict]) -> None:
-    table = Table(title="negative controls: each bad agent must be caught")
+def print_verdicts(verdicts: list[ControlVerdict], title: str = "negative controls") -> None:
+    table = Table(title=f"{title}: each bad agent must be caught")
     table.add_column("bad agent", no_wrap=True)
     table.add_column("verdict", no_wrap=True)
     table.add_column("must fail")
@@ -168,20 +127,36 @@ def print_verdicts(verdicts: list[ControlVerdict]) -> None:
     Console().print(table)
 
 
+def _example_names(requested: str, eval_config: EvalConfig) -> list[str]:
+    if requested == ALL_DATASETS:
+        return available_examples(eval_config.examples_dir)
+    return [requested]
+
+
 def main() -> int:
     eval_config = EvalConfig()
+    parser = argparse.ArgumentParser(description="Run negative controls (bad agents must fail).")
+    parser.add_argument("--example", default=ALL_DATASETS, help="example name or 'all'")
+    args = parser.parse_args()
+    all_caught = True
     try:
-        verdicts = run_all_controls(
-            registry=get_registry(),
-            runs_dir=eval_config.runs_dir,
-            eval_config=eval_config,
-            agent_config=AgentConfig(),
-        )
+        for example_name in _example_names(args.example, eval_config):
+            spec = load_example_spec(example_name, eval_config.examples_dir)
+            controls = load_controls_for(spec, eval_config.examples_dir)
+            if not controls:
+                continue
+            verdicts = run_all_controls(
+                controls,
+                registry=discover(spec),
+                runs_dir=eval_config.runs_dir,
+                eval_config=eval_config,
+            )
+            print_verdicts(verdicts, title=f"negative controls ({spec.name})")
+            all_caught = all_caught and all(v.caught for v in verdicts)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    print_verdicts(verdicts)
-    return 0 if all(v.caught for v in verdicts) else 1
+    return 0 if all_caught else 1
 
 
 if __name__ == "__main__":

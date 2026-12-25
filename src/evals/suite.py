@@ -5,9 +5,9 @@ import traceback
 import uuid
 from pathlib import Path
 
-from agent.settings import AgentConfig
 from evals.cases.selection import require_judge_for_full_tier, skip_reason
 from evals.contracts import (
+    AgentSpec,
     Case,
     CheckPlugin,
     CheckSettings,
@@ -205,10 +205,10 @@ def run_suite(
     cases: list[Case],
     model: object,
     *,
+    spec: AgentSpec,
     options: RunOptions,
     registry: Registry,
     eval_config: EvalConfig,
-    agent_config: AgentConfig,
     judge_client: object | None,
     runs_dir: Path,
     params: RunParams,
@@ -218,10 +218,10 @@ def run_suite(
     configured_checks = _configured_checks(params, registry)
     ctx = build_context(
         model,
+        spec=spec,
         session_id=session_id,
         params=params,
         eval_config=eval_config,
-        agent_config=agent_config,
         judge_client=judge_client,
     )
     session_dir = runs_dir / session_id

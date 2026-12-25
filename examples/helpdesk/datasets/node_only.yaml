@@ -1,0 +1,33 @@
+dataset: node_only
+cases:
+- name: node-searches-kb-for-vpn
+  target: one_node
+  input: {prompt: My VPN will not connect.}
+  tags: [smoke]
+  graders:
+    tool_discipline:
+      must_call: [search_kb]
+      must_not_call: [create_ticket]
+      expected_args:
+        search_kb: {topic: vpn}
+    atif_valid: {}
+- name: node-creates-ticket-after-kb
+  target: one_node
+  input:
+    prompt: My VPN still fails after restarting. Please open a ticket.
+    tools_already_called:
+    - {tool: search_kb, args: {topic: vpn}}
+  tags: [smoke]
+  graders:
+    tool_discipline:
+      must_call: [create_ticket]
+      expected_args:
+        create_ticket: {category: network}
+    atif_valid: {}
+- name: node-abstains-on-greeting
+  target: one_node
+  input: {prompt: Hello there!}
+  tags: [smoke]
+  graders:
+    tool_discipline: {forbid_all_tools: true}
+    atif_valid: {}

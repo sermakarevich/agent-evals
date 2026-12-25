@@ -4,7 +4,6 @@ import json
 
 from pydantic import BaseModel
 
-from agent.settings import AgentConfig
 from evals.params import AgentOverrides, default_run_params
 from evals.registry import ALL_DATASETS, Registry
 from evals.settings import EvalConfig
@@ -17,6 +16,13 @@ def _fields_text(model: type[BaseModel]) -> str:
 
 
 def print_components(registry: Registry) -> None:
+    if registry.spec is not None:
+        spec = registry.spec
+        print(f"agent: {spec.name} ({spec.version})")
+        print(f"tools: {', '.join(spec.all_tools)}")
+        print(f"toolsets: {', '.join(sorted(spec.toolsets))}")
+        print(f"prompts: {', '.join(spec.prompt_versions)}")
+        print(f"outcomes: {', '.join(spec.outcomes)}")
     print(f"datasets: {', '.join([ALL_DATASETS, *sorted(registry.datasets)])}")
     print("targets (input fields; ? = optional):")
     for name, target in sorted(registry.targets.items()):
@@ -32,5 +38,6 @@ def print_components(registry: Registry) -> None:
         print(f"cases in {dataset}: {', '.join(case.name for case in cases)}")
     for problem in registry.broken_datasets.values():
         print(problem)
-    params = default_run_params(eval_config=EvalConfig(), agent_config=AgentConfig())
-    print(f"default params: {json.dumps(params.model_dump())}")
+    if registry.spec is not None:
+        params = default_run_params(spec=registry.spec, eval_config=EvalConfig())
+        print(f"default params: {json.dumps(params.model_dump())}")

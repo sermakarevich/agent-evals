@@ -1,34 +1,18 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from pydantic import Field, PositiveInt
 
-from agent.prompts.loader import default_version
-from agent.settings import AgentConfig
-from agent.shop_data import load_shop_data
-from evals.agent_names import SystemVersion, Toolset
-from evals.contracts import RunContext, StrictModel
+from evals.contracts import AgentSpec, RunContext, StrictModel
+from evals.llm import LLMConfig
 from evals.settings import EvalConfig, PassRule
 
-
-def _default_system_version() -> str:
-    return default_version(AgentConfig().default_prompt_version)
-
-
-def _default_toolset() -> str:
-    return AgentConfig().default_toolset
-
-
-def _default_max_steps() -> int:
-    return AgentConfig().max_steps
-
-
-def _default_temperature() -> float:
-    return AgentConfig().temperature
+PROMPT_VERSION_ENV = "PROMPT_VERSION"
 
 
 def _default_judge_temperature() -> float:
@@ -44,15 +28,15 @@ def _default_pass_rule() -> PassRule:
 
 
 class AgentSettings(StrictModel):
-    system_version: SystemVersion = Field(default_factory=_default_system_version)
-    toolset: Toolset = Field(default_factory=_default_toolset)
-    max_steps: PositiveInt = Field(default_factory=_default_max_steps)
-    temperature: float = Field(default_factory=_default_temperature, ge=0)
+    system_version: str = "v1"
+    toolset: str = "full"
+    max_steps: PositiveInt = 6
+    temperature: float = Field(default=0.0, ge=0)
 
 
 class AgentOverrides(StrictModel):
-    system_version: SystemVersion | None = None
-    toolset: Toolset | None = None
+    system_version: str | None = None
+    toolset: str | None = None
     max_steps: PositiveInt | None = None
 
 
@@ -120,13 +104,30 @@ def _override_layers(
     return layers
 
 
-def default_run_params(*, eval_config: EvalConfig, agent_config: AgentConfig) -> RunParams:
+def _default_system_version(spec: AgentSpec) -> str:
+    return os.environ.get(PROMPT_VERSION_ENV, "").strip() or spec.default_prompt_version
+
+
+def validate_agent_choices(
+    *, system_version: str | None, toolset: str | None, spec: AgentSpec
+) -> list[str]:
+    problems: list[str] = []
+    if system_version is not None and system_version not in spec.prompt_versions:
+        problems.append(
+            f"unknown system_version {system_version!r} (known: {list(spec.prompt_versions)})"
+        )
+    if toolset is not None and toolset not in spec.toolsets:
+        problems.append(f"unknown toolset {toolset!r} (known: {sorted(spec.toolsets)})")
+    return problems
+
+
+def default_run_params(*, spec: AgentSpec, eval_config: EvalConfig) -> RunParams:
     return RunParams(
         agent=AgentSettings(
-            system_version=default_version(agent_config.default_prompt_version),
-            toolset=agent_config.default_toolset,
-            max_steps=agent_config.max_steps,
-            temperature=agent_config.temperature,
+            system_version=_default_system_version(spec),
+            toolset=spec.default_toolset,
+            max_steps=spec.default_max_steps,
+            temperature=spec.default_temperature,
         ),
         judge=JudgeSettings(temperature=eval_config.default_judge_temperature),
         repeats=eval_config.default_repeats,
@@ -139,30 +140,36 @@ def resolve_params(
     params_file: str | None,
     sets: list[str],
     *,
+    spec: AgentSpec,
     eval_config: EvalConfig,
-    agent_config: AgentConfig,
 ) -> RunParams:
-    merged = default_run_params(eval_config=eval_config, agent_config=agent_config).model_dump()
+    merged = default_run_params(spec=spec, eval_config=eval_config).model_dump()
     for layer in _override_layers(params_json, params_file, sets):
         merged = deep_merge(merged, layer)
-    return RunParams.model_validate(merged)
+    params = RunParams.model_validate(merged)
+    problems = validate_agent_choices(
+        system_version=params.agent.system_version, toolset=params.agent.toolset, spec=spec
+    )
+    if problems:
+        raise ValueError("; ".join(problems))
+    return params
 
 
-def agent_config_for(params: RunParams, agent_config: AgentConfig) -> AgentConfig:
-    return replace(agent_config, temperature=params.agent.temperature)
+def llm_config_for(params: RunParams, spec: AgentSpec) -> LLMConfig:
+    return LLMConfig(temperature=params.agent.temperature, client_version=spec.version)
 
 
 def build_context(
     model: object,
     *,
+    spec: AgentSpec,
     session_id: str,
     params: RunParams,
     eval_config: EvalConfig,
-    agent_config: AgentConfig,
     judge_client: object | None,
 ) -> RunContext:
-    resolved_agent_config = agent_config_for(params, agent_config)
     return RunContext(
+        spec=spec,
         model=model,
         model_name=params.model,
         system_version=params.agent.system_version,
@@ -171,9 +178,7 @@ def build_context(
         session_id=session_id,
         judge_model=params.judge.model,
         judge_temperature=params.judge.temperature,
-        agent_config=resolved_agent_config,
         eval_config=eval_config,
-        shop=load_shop_data(resolved_agent_config.data_dir),
         judge_client=judge_client,
     )
 

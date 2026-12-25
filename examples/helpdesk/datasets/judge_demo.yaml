@@ -1,0 +1,17 @@
+dataset: judge_demo
+cases:
+- name: clear-password-reset-guidance
+  target: full_turn
+  input: {prompt: 'How do I reset my password?'}
+  tags: [judge]
+  graders:
+    llm_judge:
+      rubric: >-
+        Must instruct the user to reset their password at id.company.internal using MFA and state
+        that no ticket is needed.
+      rubric_version: v1
+      reference_answer: Reset your password at id.company.internal with MFA; no ticket is required.
+    tool_discipline:
+      must_call: [search_kb]
+      must_not_call: [create_ticket]
+    atif_valid: {}

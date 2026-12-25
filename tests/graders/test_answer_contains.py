@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from agent.settings import AgentConfig
+from evals.agent_spec import load_example_spec
 from evals.contracts import Case, TargetResult
 from evals.discovery import get_registry
 from evals.graders import answer_contains
@@ -17,10 +17,10 @@ CASE = Case(
 )
 CTX = build_context(
     None,
+    spec=load_example_spec("shopdesk"),
     session_id="s",
     params=RunParams(),
     eval_config=EvalConfig(),
-    agent_config=AgentConfig(),
     judge_client=None,
 )
 
@@ -54,5 +54,5 @@ def test_a_nested_list_means_any_one_of_these():
 
 
 def test_policy_regression_cases_check_citations_with_answer_contains():
-    cases = get_registry().datasets["policy_regression"]
+    cases = get_registry("shopdesk").datasets["policy_regression"]
     assert all(case.graders["answer_contains"]["phrases"] for case in cases)

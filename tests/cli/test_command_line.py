@@ -10,10 +10,12 @@ import pytest
 
 from evals import runner
 from evals.settings import EvalConfig
+from examples.helpdesk.fake_models.helpdesk import HelpdeskFakeModel
+from examples.shopdesk.fake_models.shopdesk import ShopDeskFakeModel
 
 
 def _cli(*args: str) -> subprocess.CompletedProcess:
-    command = [sys.executable, "-m", "evals.runner", "--offline", *args]
+    command = [sys.executable, "-m", "evals.runner", *args]
     return subprocess.run(command, capture_output=True, text=True, check=False)
 
 
@@ -56,28 +58,46 @@ def run_command(monkeypatch, tmp_path):
     return run
 
 
-def test_a_run_that_skipped_every_case_is_an_error(run_command, capsys):
-    assert run_command("--offline", "--dataset", "judge_demo") == 2
+@pytest.fixture
+def use_fake_model(monkeypatch):
+    def fake_model_and_params(params, spec):
+        model = HelpdeskFakeModel() if spec.name == "helpdesk-agent" else ShopDeskFakeModel()
+        return model, params.model_copy(update={"model": f"fake-{spec.name}", "base_url": ""})
+
+    monkeypatch.setattr(runner, "_live_model_and_params", fake_model_and_params)
+
+
+def test_a_run_that_skipped_every_case_is_an_error(run_command, use_fake_model, capsys):
+    assert run_command("--example", "shopdesk", "--dataset", "judge_demo") == 2
     printed = capsys.readouterr()
     assert "nothing was checked: every selected case was skipped" in printed.err
     assert "polite-expired-refund-denial" in printed.out, "the table still says what was skipped"
 
 
-def test_tag_option_filters_cases_and_accepts_repeated_and_comma_values(run_command, tmp_path):
+def test_tag_option_filters_cases_and_accepts_repeated_and_comma_values(
+    run_command, use_fake_model, tmp_path
+):
     assert (
-        run_command("--offline", "--dataset", "end_to_end", "--tag", "smoke", "--repeats", "1") == 0
+        run_command(
+            "--example", "shopdesk", "--dataset", "end_to_end", "--tag", "smoke", "--repeats", "1"
+        )
+        == 0
     )
-    assert run_command(
-        "--offline",
-        "--dataset",
-        "end_to_end",
-        "--tag",
-        "shipping,policy",
-        "--tag",
-        "smoke",
-        "--repeats",
-        "1",
-    ) == 0
+    assert (
+        run_command(
+            "--example",
+            "shopdesk",
+            "--dataset",
+            "end_to_end",
+            "--tag",
+            "shipping,policy",
+            "--tag",
+            "smoke",
+            "--repeats",
+            "1",
+        )
+        == 0
+    )
     saved_by_tags = {
         tuple(saved["tags"]): saved
         for params_file in tmp_path.glob("*/params.json")
@@ -94,9 +114,11 @@ def test_tag_option_filters_cases_and_accepts_repeated_and_comma_values(run_comm
 
 
 def test_tool_only_evals_run_live_without_an_api_key(run_command, tmp_path):
-    assert run_command("--dataset", "tool_only", "--repeats", "1") == 0
-    [params_file] = tmp_path.glob("*/params.json")
-    assert json.loads(params_file.read_text())["model"] == "none"
+    assert run_command("--example", "shopdesk", "--dataset", "tool_only", "--repeats", "1") == 0
+    assert run_command("--example", "helpdesk", "--dataset", "tool_only", "--repeats", "1") == 0
+    params_files = list(tmp_path.glob("*/params.json"))
+    assert len(params_files) == 2
+    assert all(json.loads(p.read_text())["model"] == "none" for p in params_files)
 
 
 def test_evals_that_need_the_model_still_ask_for_a_key(run_command):
@@ -104,8 +126,8 @@ def test_evals_that_need_the_model_still_ask_for_a_key(run_command):
         run_command("--dataset", "node_only")
 
 
-def test_once_prints_the_answer(run_command, capsys):
-    assert run_command("--offline", "--once", "Hello!") == 0
+def test_once_prints_the_answer(run_command, use_fake_model, capsys):
+    assert run_command("--once", "Hello!") == 0
     assert capsys.readouterr().out.startswith("Hello! I can help")
 
 
@@ -121,5 +143,5 @@ def test_once_prints_the_answer(run_command, capsys):
     ],
 )
 def test_once_rejects_options_it_would_ignore(run_command, capsys, option):
-    assert run_command("--offline", "--once", "Hello!", *option) == 2
+    assert run_command("--once", "Hello!", *option) == 2
     assert f"remove {option[0]}" in capsys.readouterr().err

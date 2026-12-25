@@ -3,6 +3,7 @@ from __future__ import annotations
 from types import ModuleType
 
 from evals.contracts import (
+    AgentSpec,
     Case,
     CheckPlugin,
     CheckSettings,
@@ -59,18 +60,20 @@ def check_from_module(module: ModuleType) -> CheckPlugin:
 def target_from_module(module: ModuleType) -> TargetPlugin:
     _reject_module_missing(module, _TARGET_ATTRIBUTES)
     _reject_wrong_model(f"{module.__name__}.Input", module.Input, TargetInput)
+    tools = None if module.TOOLS is None else tuple(module.TOOLS)
     return TargetPlugin(
         name=module.NAME,
         input=module.Input,
         uses_agent_settings=module.USES_AGENT_SETTINGS,
         invoke=module.invoke,
-        tools=tuple(module.TOOLS),
+        tools=tools,
         uses_model=module.USES_MODEL,
     )
 
 
 class Registry:
-    def __init__(self) -> None:
+    def __init__(self, spec: AgentSpec | None = None) -> None:
+        self.spec = spec
         self.targets: dict[str, TargetPlugin] = {}
         self.datasets: dict[str, list[Case]] = {}
         self.graders: dict[str, GraderPlugin] = {}
@@ -93,6 +96,12 @@ class Registry:
         _reject_reserved_dataset_name(name)
         _reject_duplicate("dataset", name, self.datasets)
         self.datasets[name] = list(cases)
+
+    def tools_for(self, target_name: str) -> tuple[str, ...]:
+        target = self.targets[target_name]
+        if target.tools is not None:
+            return target.tools
+        return self.spec.all_tools if self.spec is not None else ()
 
     def all_cases(self) -> list[Case]:
         return [case for name in sorted(self.datasets) for case in self.datasets[name]]
