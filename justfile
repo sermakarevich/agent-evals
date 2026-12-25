@@ -20,6 +20,10 @@ test:
 eval example="shopdesk":
 	uv run python -m evals.runner --example {{quote(example)}} --dataset all
 
+# Run multi-eval with N repeats and report stability metrics
+eval-multi repeats="5" example="shopdesk":
+	uv run python -m evals.runner --example {{quote(example)}} --dataset all --repeats {{quote(repeats)}}
+
 # Run prompt v2 on end_to_end; diff against v1 with `just compare <v1-session> <v2-session>`
 eval-v2 example="shopdesk":
 	uv run python -m evals.runner --example {{quote(example)}} --dataset end_to_end --set agent.system_version=v2

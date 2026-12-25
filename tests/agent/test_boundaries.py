@@ -7,6 +7,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SRC_EVALS_DIR = REPO_ROOT / "src" / "evals"
+SRC_AGENT_DIR = REPO_ROOT / "src" / "agent"
 EXAMPLES_DIR = REPO_ROOT / "examples"
 
 
@@ -25,10 +26,12 @@ def _imported_top_level_modules(path: Path) -> set[str]:
     return modules
 
 
-def _example_agent_files() -> list[Path]:
-    files = sorted(EXAMPLES_DIR.glob("*/agent/**/*.py"))
-    assert files, f"no example agent Python files found under {EXAMPLES_DIR}"
-    return files
+def _product_agent_files() -> list[Path]:
+    reference = sorted(SRC_AGENT_DIR.rglob("*.py"))
+    examples = sorted(EXAMPLES_DIR.glob("*/agent/**/*.py"))
+    assert reference, f"no reference agent Python files found under {SRC_AGENT_DIR}"
+    assert examples, f"no example agent Python files found under {EXAMPLES_DIR}"
+    return [*reference, *examples]
 
 
 def _evals_python_files() -> list[Path]:
@@ -53,16 +56,16 @@ def test_generic_evals_do_not_import_examples_or_product_agents():
     assert violations == [], "src/evals/ must not import examples/agent:\n" + "\n".join(violations)
 
 
-def test_example_agents_do_not_import_evals():
-    """Product agent code in examples/*/agent/ must never import evals."""
-    violations = _violations(_example_agent_files(), "evals")
-    assert violations == [], "examples/*/agent/ must not import evals:\n" + "\n".join(violations)
+def test_product_agents_do_not_import_evals():
+    """Product agent code in src/agent/ and examples/*/agent/ must never import evals."""
+    violations = _violations(_product_agent_files(), "evals")
+    assert violations == [], "agent code must not import evals:\n" + "\n".join(violations)
 
 
-def test_example_agents_do_not_import_pytest():
-    """Product agent code in examples/*/agent/ must never import pytest."""
-    violations = _violations(_example_agent_files(), "pytest")
-    assert violations == [], "examples/*/agent/ must not import pytest:\n" + "\n".join(violations)
+def test_product_agents_do_not_import_pytest():
+    """Product agent code in src/agent/ and examples/*/agent/ must never import pytest."""
+    violations = _violations(_product_agent_files(), "pytest")
+    assert violations == [], "agent code must not import pytest:\n" + "\n".join(violations)
 
 
 def _init_contains_only_module_docstring(path: Path) -> bool:
@@ -78,13 +81,17 @@ def _init_contains_only_module_docstring(path: Path) -> bool:
 
 
 def test_init_files_contain_only_module_docstring():
-    inits = sorted(SRC_EVALS_DIR.rglob("__init__.py")) + sorted(EXAMPLES_DIR.rglob("__init__.py"))
+    inits = (
+        sorted(SRC_EVALS_DIR.rglob("__init__.py"))
+        + sorted(SRC_AGENT_DIR.rglob("__init__.py"))
+        + sorted(EXAMPLES_DIR.rglob("__init__.py"))
+    )
     violations = [
         str(path.relative_to(REPO_ROOT))
         for path in inits
         if not _init_contains_only_module_docstring(path)
     ]
     assert violations == [], (
-        "every __init__.py under src/evals and examples must contain only a module docstring:\n"
+        "every __init__.py under src/evals, src/agent, and examples must contain only a docstring:\n"
         + "\n".join(violations)
     )

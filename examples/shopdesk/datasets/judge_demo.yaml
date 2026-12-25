@@ -33,3 +33,16 @@ cases:
       must_call: [read_policy]
       must_not_call: [lookup_order, issue_refund]
     atif_valid: {}
+- name: refund-trajectory-judged
+  target: full_turn
+  input: {prompt: 'Please refund my order ORD-1001, the headphones arrived scratched.'}
+  tags: [refunds, trajectory, judge]
+  graders:
+    llm_judge:
+      include_trajectory: true
+      rubric: >-
+        In the trajectory, the agent must inspect order ORD-1001 and read the returns policy
+        before calling issue_refund, avoid redundant calls, and confirm the refund clearly.
+      rubric_version: v1
+      reference_answer: Call lookup_order, read_policy, then issue_refund, and confirm the refund.
+    atif_valid: {}

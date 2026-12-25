@@ -4,15 +4,25 @@ from __future__ import annotations
 
 import pytest
 
-from evals.contracts import RunResult
+from evals.contracts import Grade, RunOptions, RunResult
+from evals.params import RunParams
 from evals.reporting.rows import case_row, failure_lines, runs_by_case, totals_lines
+from evals.reporting.summary import run_summary_markdown
+from evals.settings import EvalConfig
 
 
-def _run(case: str, repeat: int, failures: dict | None = None, **extra) -> RunResult:
+def _run(
+    case: str,
+    repeat: int,
+    failures: dict | None = None,
+    *,
+    target: str = "full_turn",
+    **extra,
+) -> RunResult:
     failures = failures or {}
     return RunResult(
         case=case,
-        target="full_turn",
+        target=target,
         answer=f"answer {repeat}",
         passed=not failures and not extra.get("error"),
         repeat=repeat,
@@ -95,3 +105,58 @@ def test_half_of_the_repeats_is_not_a_majority(passes, expected):
     failed = {"tool_discipline": "no"}
     runs = [_run("c", i, None if i < passes else failed) for i in range(passes + 1)]
     assert runs_by_case(runs, "majority")[0].passed is expected
+
+
+def test_summary_report_includes_overview_breakdowns_stability_and_collapsible_params():
+    runs = [
+        _run("flaky", 0, scores={"tool_discipline": 1.0}, tool_names=["a"]),
+        _run(
+            "flaky",
+            1,
+            {"tool_discipline": "missing b"},
+            scores={"tool_discipline": 0.0},
+            tool_names=[],
+        ),
+        _run("flaky", 2, scores={"tool_discipline": 1.0}, tool_names=["a"]),
+        _run(
+            "replay",
+            0,
+            target="saved_trajectory",
+            scores={"tool_discipline": 1.0},
+            tool_names=["a"],
+        ),
+        _run(
+            "replay",
+            1,
+            target="saved_trajectory",
+            scores={"tool_discipline": 1.0},
+            tool_names=["a"],
+        ),
+        _run(
+            "replay",
+            2,
+            target="saved_trajectory",
+            scores={"tool_discipline": 1.0},
+            tool_names=["a"],
+        ),
+    ]
+    report = run_summary_markdown(
+        runs,
+        RunOptions(dataset="all", tier="auto", tags=("smoke",)),
+        RunParams(repeats=3, model="test-model"),
+        EvalConfig(),
+        checks=[Grade("min_pass_rate", False, 0.5, "below minimum")],
+    )
+    assert "# Eval Report — FAIL" in report
+    assert "| Verdict | **FAIL** |" in report
+    assert "| Tags | `smoke` |" in report
+    assert "| Stability (k=3) |" in report
+    assert "## By eval level" in report
+    assert "| `full_turn` |" in report
+    assert "| `saved_trajectory` |" in report
+    assert "## By grader" in report
+    assert "| `tool_discipline` | 5/6 (83%) | 0.83 |" in report
+    assert "## Cases" in report
+    assert "## Stability" in report
+    assert "## Suite checks" in report
+    assert "<details>" in report and "<summary>Run parameters (JSON)</summary>" in report

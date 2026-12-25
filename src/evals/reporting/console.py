@@ -10,6 +10,7 @@ from evals.contracts import Grade, RunResult
 from evals.params import RunParams
 from evals.reporting.artifacts import run_folder, trajectory_file
 from evals.reporting.rows import case_row, failure_lines, runs_by_case, totals_lines
+from evals.reporting.stability import stability_lines
 from evals.settings import EvalConfig, PassRule
 from evals.trace.check import validate_atif
 
@@ -60,6 +61,11 @@ def print_failures(results: list[RunResult], eval_config: EvalConfig) -> None:
 
 def print_totals(results: list[RunResult], pass_rule: PassRule) -> None:
     for line in totals_lines(results, pass_rule):
+        print(line)
+
+
+def print_stability(results: list[RunResult], pass_rule: PassRule) -> None:
+    for line in stability_lines(results, pass_rule):
         print(line)
 
 

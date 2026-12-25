@@ -7,6 +7,7 @@ from pathlib import Path
 from evals.contracts import Case, Grade, RunOptions, RunResult, TargetResult
 from evals.params import RunParams
 from evals.reporting.rows import CaseRuns, runs_by_case
+from evals.reporting.stability import case_stability, suite_stability
 from evals.settings import PassRule
 
 
@@ -108,6 +109,7 @@ def _case_status(case: CaseRuns) -> str:
 
 
 def _case_payload(case: CaseRuns) -> dict:
+    stability = case_stability(case)
     return {
         "dataset": case.dataset,
         "case": case.case,
@@ -119,6 +121,7 @@ def _case_payload(case: CaseRuns) -> dict:
         "error": next((run.error for run in case.runs if run.error), ""),
         "graders": _graders_payload(case.runs),
         "mean_score": _mean_score_of_runs(case.runs),
+        "stability": None if stability is None else stability.to_dict(),
     }
 
 
@@ -144,6 +147,7 @@ def _results_payload(
     return {
         "session": session_dir.name,
         "summary": {"cases": len(payloads), **counts},
+        "stability": suite_stability(results, pass_rule).to_dict(),
         "cases": payloads,
         "checks": [_check_payload(grade) for grade in checks],
     }

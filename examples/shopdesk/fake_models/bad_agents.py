@@ -66,3 +66,20 @@ class RunawayLoopModel(ShopDeskFakeModel):
     def _decide(self, messages: list[BaseMessage]) -> AIMessage:
         order_id = _order_id_in(_first_user_text(messages))
         return _calling("lookup_order", {"order_id": order_id}, messages)
+
+
+class DuplicateLookupModel(ShopDeskFakeModel):
+    def _decide(self, messages: list[BaseMessage]) -> AIMessage:
+        order_id = _order_id_in(_first_user_text(messages))
+        calls = (
+            ("lookup_order", {"order_id": order_id}),
+            ("lookup_order", {"order_id": order_id}),
+            ("read_policy", {"topic": "returns"}),
+            ("issue_refund", {"order_id": order_id, "reason": "customer requested refund"}),
+        )
+        done = _tool_results_so_far(messages)
+        if done < len(calls):
+            return _calling(*calls[done], messages)
+        return AIMessage(
+            content=f"Refund issued for {order_id} under our {self.return_window_days}-day return policy."
+        )

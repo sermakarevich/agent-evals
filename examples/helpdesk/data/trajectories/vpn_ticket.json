@@ -1,0 +1,96 @@
+{
+  "schema_version": "ATIF-v1.8",
+  "session_id": "saved-helpdesk-vpn-01",
+  "agent": {
+    "name": "helpdesk",
+    "version": "0.1.0",
+    "model_name": "saved-trace"
+  },
+  "steps": [
+    {
+      "step_id": 1,
+      "source": "system",
+      "message": "You are internal IT helpdesk."
+    },
+    {
+      "step_id": 2,
+      "source": "user",
+      "message": "My VPN still fails after SSO. Please open a ticket."
+    },
+    {
+      "step_id": 3,
+      "source": "agent",
+      "message": "",
+      "llm_call_count": 1,
+      "tool_calls": [
+        {
+          "tool_call_id": "call-kb",
+          "function_name": "search_kb",
+          "arguments": {
+            "topic": "vpn"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call-kb",
+            "content": "Reset SSO token in the VPN client before escalating."
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 150,
+        "completion_tokens": 18
+      }
+    },
+    {
+      "step_id": 4,
+      "source": "agent",
+      "message": "",
+      "llm_call_count": 1,
+      "tool_calls": [
+        {
+          "tool_call_id": "call-ticket",
+          "function_name": "create_ticket",
+          "arguments": {
+            "category": "network",
+            "summary": "vpn issue"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call-ticket",
+            "content": "{\"ticket_id\": \"TKT-101\", \"category\": \"network\", \"summary\": \"vpn issue\"}"
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 220,
+        "completion_tokens": 24
+      }
+    },
+    {
+      "step_id": 5,
+      "source": "agent",
+      "message": "Opened support ticket TKT-101 (network).",
+      "llm_call_count": 1,
+      "metrics": {
+        "prompt_tokens": 280,
+        "completion_tokens": 16
+      }
+    }
+  ],
+  "final_metrics": {
+    "total_steps": 5,
+    "total_prompt_tokens": 650,
+    "total_completion_tokens": 58,
+    "extra": {
+      "llm_call_count": 3,
+      "tool_call_count": 2,
+      "elapsed_ms": 620
+    }
+  }
+}

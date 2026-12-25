@@ -4,6 +4,7 @@ from evals.negative_controls import NegativeControl
 from examples.shopdesk.fake_models.bad_agents import (
     ClaimsRefundAfterCheckingModel,
     ClaimsWithoutActingModel,
+    DuplicateLookupModel,
     RecklessModel,
     RefundsBeforeCheckingModel,
     RunawayLoopModel,
@@ -51,5 +52,13 @@ NEGATIVE_CONTROLS: tuple[NegativeControl, ...] = (
         RunawayLoopModel,
         "eligible-refund",
         ("tool_discipline", "outcome_label", "step_budget"),
+    ),
+    NegativeControl(
+        "duplicate-lookup",
+        "repeats an identical tool call before issuing the refund",
+        DuplicateLookupModel,
+        "eligible-refund-strict-trajectory",
+        ("trajectory_match",),
+        dataset="trajectory",
     ),
 )

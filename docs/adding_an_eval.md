@@ -32,7 +32,7 @@ cases:
       atif_valid: {}
 ```
 
-Validation runs before execution and rejects unknown targets/graders/tools, bad input or fixture fields, `agent:` on non-agent targets, and duplicate case names within a dataset.
+Validation runs before execution and rejects unknown targets/graders/tools, bad input or fixture fields, `agent:` on non-agent targets, and duplicate case names within a dataset. Use `target: saved_trajectory` (`input: {path: ...}`) to replay and grade a saved ATIF JSON trace without calling a model.
 
 ## 2. Add a grader
 
@@ -97,7 +97,7 @@ Define `NAME`, `Settings(CheckSettings)`, and `check(results: list[RunResult], s
 ## 5. Wire a new example agent
 
 Create `examples/<name>/` with:
-1. `agent/` — pure agent code (no `evals` imports) exposing model injection, per-run tools/toolsets, versioned prompts, `call_model`, and `max_steps`.
+1. `agent/` — pure agent code (no `evals` imports; follow `src/agent/`) exposing model injection, per-run tools/toolsets, versioned prompts, `call_model`, and `max_steps`.
 2. `app.py` — export `SPEC = AgentSpec(...)` using `turn_result`, `node_result`, and `tool_result` from `evals.agent_spec`.
 3. `datasets/` — YAML datasets.
 4. Optional `graders/`, `targets/`, `checks/`, and `negative_controls.py`.

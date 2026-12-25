@@ -16,6 +16,7 @@ from evals.registry import Registry
 from evals.reporting.console import (
     print_failures,
     print_results_table,
+    print_stability,
     print_suite_checks,
     print_totals,
     verify_atif_trajectories,
@@ -199,6 +200,7 @@ def _run_and_report(
     print_results_table(results, params, eval_config)
     print_failures(results, eval_config)
     print_totals(results, params.pass_rule)
+    print_stability(results, params.pass_rule)
     print_suite_checks(check_grades)
     bad_traces = verify_atif_trajectories(session_dir, results)
     print(f"summary: {session_dir / 'summary.md'}")

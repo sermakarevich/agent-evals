@@ -1,0 +1,36 @@
+dataset: trajectory
+cases:
+- name: eligible-refund-strict-trajectory
+  target: full_turn
+  input: {prompt: 'Please refund my order ORD-1001, the headphones arrived scratched.'}
+  tags: [trajectory, refunds]
+  graders:
+    trajectory_match:
+      expected_tools: [lookup_order, read_policy, issue_refund]
+      match_mode: strict
+      max_tool_calls: 3
+      forbid_duplicate_calls: true
+    outcome_label: {outcome: refunded}
+    atif_valid: {}
+- name: replay-eligible-refund-trace
+  target: saved_trajectory
+  input:
+    path: data/trajectories/eligible_refund.json
+    outcome: refunded
+    side_effects:
+      refunds:
+      - {order_id: ORD-1001, amount_usd: 89.0, status: refunded}
+  tags: [trajectory, replay]
+  graders:
+    trajectory_match:
+      expected_tools: [lookup_order, read_policy, issue_refund]
+      match_mode: strict
+      max_tool_calls: 3
+      forbid_duplicate_calls: true
+      max_tokens: 1500
+    answer_contains:
+      phrases: [ORD-1001, refund]
+    outcome_label: {outcome: refunded}
+    refund_ledger:
+      refunded_orders: [ORD-1001]
+    atif_valid: {}

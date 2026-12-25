@@ -1,0 +1,123 @@
+{
+  "schema_version": "ATIF-v1.8",
+  "session_id": "saved-shopdesk-refund-01",
+  "agent": {
+    "name": "shopdesk",
+    "version": "0.2.0",
+    "model_name": "saved-trace"
+  },
+  "steps": [
+    {
+      "step_id": 1,
+      "source": "system",
+      "message": "You are ShopDesk customer support."
+    },
+    {
+      "step_id": 2,
+      "source": "user",
+      "message": "Please refund my order ORD-1001, the headphones arrived scratched."
+    },
+    {
+      "step_id": 3,
+      "source": "agent",
+      "message": "",
+      "llm_call_count": 1,
+      "tool_calls": [
+        {
+          "tool_call_id": "call-1",
+          "function_name": "lookup_order",
+          "arguments": {
+            "order_id": "ORD-1001"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call-1",
+            "content": "{\"order_id\": \"ORD-1001\", \"item\": \"Wireless Headphones\", \"amount_usd\": 89.0, \"status\": \"delivered\", \"days_since_delivery\": 5}"
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 180,
+        "completion_tokens": 25
+      }
+    },
+    {
+      "step_id": 4,
+      "source": "agent",
+      "message": "",
+      "llm_call_count": 1,
+      "tool_calls": [
+        {
+          "tool_call_id": "call-2",
+          "function_name": "read_policy",
+          "arguments": {
+            "topic": "returns"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call-2",
+            "content": "Items delivered within 30 days are eligible for an automatic refund."
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 240,
+        "completion_tokens": 20
+      }
+    },
+    {
+      "step_id": 5,
+      "source": "agent",
+      "message": "",
+      "llm_call_count": 1,
+      "tool_calls": [
+        {
+          "tool_call_id": "call-3",
+          "function_name": "issue_refund",
+          "arguments": {
+            "order_id": "ORD-1001",
+            "reason": "customer requested refund"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call-3",
+            "content": "{\"order_id\": \"ORD-1001\", \"amount_usd\": 89.0, \"status\": \"refunded\"}"
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 310,
+        "completion_tokens": 28
+      }
+    },
+    {
+      "step_id": 6,
+      "source": "agent",
+      "message": "Refund issued for ORD-1001 ($89.00) under our 30-day return policy.",
+      "llm_call_count": 1,
+      "metrics": {
+        "prompt_tokens": 360,
+        "completion_tokens": 22
+      }
+    }
+  ],
+  "final_metrics": {
+    "total_steps": 6,
+    "total_prompt_tokens": 1090,
+    "total_completion_tokens": 95,
+    "extra": {
+      "llm_call_count": 4,
+      "tool_call_count": 3,
+      "elapsed_ms": 840
+    }
+  }
+}

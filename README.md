@@ -3,11 +3,12 @@
 Generic multi-level evaluation harness for LangChain + LangGraph agents.
 
 - `src/evals/` — agent-agnostic eval engine (targets, graders, suite checks, ATIF-v1.8 tracing, reporting, CLI)
+- `src/agent/` — minimal generic reference agent showing the structure required for multi-level evals
 - `examples/` — concrete agents with their own datasets, domain graders, and negative controls
 
 ## 1. Agent structure for multi-level evals
 
-Keep product agent code free of `evals` imports. To evaluate an agent at every level (`one_tool`, `one_node`, `full_turn`, `multi_turn`), expose four seams:
+Keep product agent code free of `evals` imports (see [src/agent/](src/agent/) for a minimal reference implementation: `agent.py`, `nodes.py`, `tools.py`, `outcome.py`, `prompts/`). To evaluate an agent at every level (`one_tool`, `one_node`, `full_turn`, `multi_turn`), expose four seams:
 
 | Seam | Requirement | Enables |
 |---|---|---|
@@ -28,11 +29,12 @@ Connect the agent in `examples/<name>/app.py` by exporting `SPEC = AgentSpec(...
 | `one_node` | 1 | `prompt`, `tools_already_called?`, `fixtures?` | Next tool choice & arguments at any point in a turn |
 | `full_turn` | 1 full turn | `prompt`, `fixtures?` | Full ReAct loop, tool order, step budget, answer, side effects |
 | `multi_turn` | N turns | `turns`, `fixtures?` | Context retention across follow-ups, multi-turn consistency |
+| `saved_trajectory` | 0 (no API key) | `path`, `outcome?`, `side_effects?` | Replay & grade a saved ATIF trajectory file |
 
 ### Built-in graders & suite checks
 
-- **Graders:** `exact_match`, `answer_contains`, `tool_discipline` (`must_call`, `must_not_call`, `expected_args`, `required_before`, `forbid_all_tools`), `tool_output`, `outcome_label`, `step_budget`, `atif_valid`, `llm_judge`.
-- **Suite checks:** `min_pass_rate` (whole-run gate configured via `--set checks.min_pass_rate.min_rate=0.9`).
+- **Graders:** `exact_match`, `answer_contains`, `tool_discipline` (`must_call`, `must_not_call`, `expected_args`, `required_before`, `forbid_all_tools`), `trajectory_match` (`expected_tools`, `match_mode`: `strict`/`in_order`/`unordered`, `max_tool_calls`, `forbid_duplicate_calls`, `max_tokens`), `tool_output`, `outcome_label`, `step_budget`, `atif_valid`, `llm_judge` (`include_trajectory: true` to judge full trace).
+- **Suite checks:** `min_pass_rate` (`min_rate`), `min_stability` (`min_pass_pow_k`, `max_flaky_rate`, `min_tool_consistency`, `min_repeats`). Configured via `--set checks.<name>.<field>=<value>`.
 
 ### Add a new eval case
 
@@ -63,8 +65,11 @@ just list <example>                      # show targets, graders, settings, case
 just eval <example>                      # run all datasets (needs API key for LLM cases)
 uv run python -m evals.runner --example <example> --dataset all --tag smoke --repeats 1
 uv run python -m evals.runner --example <example> --dataset end_to_end --set agent.system_version=v2
+uv run python -m evals.runner --example <example> --dataset end_to_end --repeats 5 --set checks.min_stability.max_flaky_rate=0.0
 just compare <baseline-session> <candidate-session>  # diff results.json (exits 1 on regression)
 ```
+
+Multi-evals (`--repeats N`, default `3`) report stability metrics (`pass@k`, `pass^k`, all-pass rate, flaky cases, score std, tool-sequence consistency) in console output, `summary.md`, and `results.json`.
 
 Judge tiers (`--tier`): `auto` (default, skips judge if `judge.model` unset), `fast` (skips judge), `full` (requires `judge.model` and API key).
 
@@ -80,11 +85,54 @@ Drop one Python file in `src/evals/` (generic across all agents) or `examples/<n
 
 More detail: [docs/concepts.md](docs/concepts.md) and [docs/adding_an_eval.md](docs/adding_an_eval.md).
 
+## 4. Sample eval report
+
+Every run writes `runs/<session>/summary.md` (render in terminal with `just show-run`) alongside `results.json`, `params.json`, and per-repeat ATIF `trajectory.json` + `grades.json`:
+
+> ### Eval Report — FAIL
+>
+> | Metric | Value |
+> |---|---|
+> | Verdict | **FAIL** |
+> | Dataset | `all` |
+> | Model | `gpt-4o-mini` |
+> | Agent | prompt `v1` · toolset `full` · max_steps `6` |
+> | Tier / Rule | `auto` · `every_repeat` · `3` repeat(s) |
+> | Cases passed | 3/4 (75%) |
+> | Runs passed | 11/12 (92%) |
+> | Mean score | 0.94 |
+> | Stability (k=3) | pass@3 100% · pass^3 82% · flaky 1/4 (25%) · tools steady 75% |
+>
+> **By eval level**
+>
+> | target | cases passed | runs passed | mean score | avg sec |
+> |---|---|---|---|---|
+> | `one_tool` | 1/1 (100%) | 3/3 (100%) | 1.00 | 0.01 |
+> | `one_node` | 1/1 (100%) | 3/3 (100%) | 1.00 | 0.42 |
+> | `full_turn` | 0/1 (0%) | 2/3 (67%) | 0.78 | 1.15 |
+> | `saved_trajectory` | 1/1 (100%) | 3/3 (100%) | 1.00 | 0.00 |
+>
+> **By grader**
+>
+> | grader | runs passed | mean score |
+> |---|---|---|
+> | `atif_valid` | 12/12 (100%) | 1.00 |
+> | `trajectory_match` | 11/12 (92%) | 0.92 |
+>
+> **Stability (`k=3`)**
+>
+> | case | pass rate | pass@3 | pass^3 | score std | tools steady | flaky |
+> |---|---|---|---|---|---|---|
+> | `full_turn/apply-action` | 2/3 (67%) | 100% | 30% | 0.24 | no (2) | yes |
+> | `saved_trajectory/replay-trace` | 3/3 (100%) | 100% | 100% | 0.00 | yes | no |
+>
+> **Suite checks:** `min_pass_rate`: FAIL (score 0.75) · `min_stability`: FAIL (flaky rate 25% > 0%)
+
 ## Examples & quick start
 
 | Example | Domain | Demonstrates |
 |---|---|---|
-| [examples/shopdesk/](examples/shopdesk/README.md) | E-commerce order support | All 4 targets, fixtures, custom side-effect grader, prompt v1/v2, negative controls |
+| [examples/shopdesk/](examples/shopdesk/README.md) | E-commerce order support | All 5 targets, trajectory evals, fixtures, custom side-effect grader, prompt v1/v2, negative controls |
 | [examples/helpdesk/](examples/helpdesk/README.md) | IT helpdesk | Minimal second agent reusing `src/evals/` with zero harness edits |
 
 ```bash

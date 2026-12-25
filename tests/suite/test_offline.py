@@ -25,7 +25,13 @@ from evals.settings import EvalConfig
 
 def test_registry_discovers_builtin_components_but_not_the_templates():
     reg = get_registry("shopdesk")
-    assert set(reg.targets) >= {"full_turn", "multi_turn", "one_node", "one_tool"}
+    assert set(reg.targets) >= {
+        "full_turn",
+        "multi_turn",
+        "one_node",
+        "one_tool",
+        "saved_trajectory",
+    }
     assert set(reg.graders) >= {
         "answer_contains",
         "atif_valid",
@@ -36,6 +42,7 @@ def test_registry_discovers_builtin_components_but_not_the_templates():
         "step_budget",
         "tool_discipline",
         "tool_output",
+        "trajectory_match",
     }
     assert "shouting_customer_example" not in reg.targets
     assert "latency_budget_example" not in reg.graders
@@ -83,10 +90,12 @@ def test_recursive_discovery_imports_only_leaf_modules_outside_private_segments(
         ("shopdesk", "node_only"),
         ("shopdesk", "tool_only"),
         ("shopdesk", "policy_regression"),
+        ("shopdesk", "trajectory"),
         ("helpdesk", "end_to_end"),
         ("helpdesk", "multi_turn"),
         ("helpdesk", "node_only"),
         ("helpdesk", "tool_only"),
+        ("helpdesk", "trajectory"),
     ],
 )
 def test_builtin_datasets_pass_offline(run_offline, example, dataset):

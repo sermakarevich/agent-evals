@@ -21,6 +21,7 @@ BUILTIN_DATASETS = {
     "node_only",
     "policy_regression",
     "tool_only",
+    "trajectory",
 }
 
 
